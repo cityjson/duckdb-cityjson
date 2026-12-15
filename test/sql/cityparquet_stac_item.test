@@ -1,0 +1,66 @@
+# name: test/sql/cityparquet_stac_item.test
+# description: metadata.json conforms to the stac-city3d v0.2.0 schema it declares
+# group: [sql]
+
+require cityjson
+
+require parquet
+
+# The STAC Item lists https://cityjson.github.io/stac-city3d/v0.2.0/schema.json in
+# stac_extensions, so its city3d:* properties must validate against that schema.
+# Two of them are constrained there:
+#
+# - city3d:co_types is an enum of CityJSON type names (plus `+Name` extension
+#   classes). The package stores CityGML 3.0 class names, and four of them differ:
+#   a GenericCityObject is stored as GenericOccupiedSpace.
+# - city3d:attributes is a list of {"name", "type"} objects, where type is one of
+#   String, Number, Boolean, Date, Array or Object.
+#
+# generic_attributes.city.json is one GenericCityObject with one attribute of each
+# of those six kinds.
+
+statement ok
+CREATE SCHEMA city;
+
+statement ok
+PRAGMA cityparquet_init('city');
+
+statement ok
+PRAGMA insert_cityjson('city', 'test/data/generic_attributes.city.json');
+
+# The package keeps the CityGML 3.0 name ...
+query I
+SELECT object_type FROM city.generics;
+----
+GenericOccupiedSpace
+
+statement ok
+SELECT * FROM cityparquet_write('city', '{TEST_DIR}/stac_item', crs => 'EPSG:32635', source_format => 'CityJSON');
+
+statement ok
+CREATE TEMP TABLE item AS
+  SELECT regexp_replace(content, '\s+', '', 'g') AS compact
+  FROM read_text('{TEST_DIR}/stac_item/metadata.json');
+
+# ... and the STAC Item lists the CityJSON name, which the schema's enum allows.
+query I
+SELECT compact LIKE '%"city3d:co_types":["GenericCityObject"]%' FROM item;
+----
+true
+
+# Each attribute is an object with its name and the STAC type of its column.
+# VARCHAR is a String, BIGINT and DOUBLE a Number, BOOLEAN a Boolean, DATE a Date,
+# a LIST an Array and a JSON object an Object.
+query I
+SELECT compact LIKE '%"city3d:attributes":[{"name":"height","type":"Number"},{"name":"listed","type":"Boolean"},{"name":"note","type":"String"},{"name":"storeys","type":"Number"},{"name":"survey","type":"Object"},{"name":"surveyed","type":"Date"},{"name":"tags","type":"Array"}]%' FROM item;
+----
+true
+
+# The Parquet footer's own `attributes` stays a list of column names: it is the
+# CityParquet footer, not the STAC Item.
+query I
+SELECT decode(value) LIKE '%"attributes":["height","listed","note","storeys","survey","surveyed","tags"]%'
+FROM parquet_kv_metadata('{TEST_DIR}/stac_item/generics.parquet')
+WHERE decode(key) = 'city';
+----
+true
