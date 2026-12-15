@@ -810,6 +810,17 @@ namespace is the file's name (`noise.parquet`, the extension's own file) or
 prefixes it (`energy_building_physics.parquet`, an extension module). Any other
 Parquet file in the directory is left alone.
 
+The directory may be remote. An object store httpfs can list, such as `s3://`,
+is listed like a local directory. Plain `http://` and `https://` have no listing,
+so there the files are the Parquet assets of the package's `metadata.json` that
+sit beside it; a package whose `metadata.json` is missing or names none is probed
+for each file the specification names, which finds no extension's object table.
+Either way every file is read in full into its table:
+
+```sql
+PRAGMA cityparquet_read('https://cityparquet.open3d.city/data/delft', 'delft');
+```
+
 An attribute whose name collides with a reserved column is stored escaped, as
 `_ID` for `ID` (below), and is loaded under that name; `COPY` restores the source
 name. An object table holding a column whose own name collides with a reserved

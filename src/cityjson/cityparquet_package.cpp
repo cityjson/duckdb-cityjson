@@ -17,6 +17,7 @@
 #include "duckdb/function/scalar_function.hpp"
 #include "duckdb/main/connection.hpp"
 #include "duckdb/main/database.hpp"
+#include "duckdb/main/extension_helper.hpp"
 #include "duckdb/common/sql_identifier.hpp"
 
 #include <algorithm>
@@ -478,6 +479,91 @@ bool IsExtensionObjectFile(Connection &connection, const std::string &path, cons
 	return false;
 }
 
+//! True for a location whose files cannot be listed: plain HTTP(S) has no directory
+//! listing, and httpfs refuses a glob there. An object store such as s3 lists.
+bool IsUnlistable(const std::string &directory) {
+	const auto lowered = StringUtil::Lower(directory);
+	return StringUtil::StartsWith(lowered, "http://") || StringUtil::StartsWith(lowered, "https://");
+}
+
+std::vector<std::string> GlobbedPackageFiles(FileSystem &fs, const std::string &directory) {
+	std::vector<std::string> paths;
+	for (const auto &info : fs.Glob(fs.JoinPath(directory, "*.parquet"))) {
+		paths.push_back(info.path);
+	}
+	return paths;
+}
+
+//! The Parquet files `metadata.json` names as assets of the package at `directory`:
+//! the STAC Item's `assets` map is the package's file inventory (05-metadata.mdx,
+//! "metadata.json -- STAC Item"). Only an asset in the package directory itself counts
+//! -- an href relative to the Item with no further directory, or the same file spelled
+//! as an absolute URL. Empty when the Item is absent, unreadable or names none.
+std::vector<std::string> AssetPackageFiles(ClientContext &context, FileSystem &fs, const std::string &directory) {
+	std::vector<std::string> paths;
+	json item;
+	try {
+		item = json_utils::ParseJson(json_utils::ReadFileContent(context, fs.JoinPath(directory, "metadata.json")));
+	} catch (const std::exception &) {
+		return paths;
+	}
+	if (!item.is_object()) {
+		return paths;
+	}
+	const auto assets = item.find("assets");
+	if (assets == item.end() || !assets->is_object()) {
+		return paths;
+	}
+	const auto prefix = directory + "/";
+	for (const auto &asset : assets->items()) {
+		if (!asset.value().is_object()) {
+			continue;
+		}
+		const auto href = asset.value().find("href");
+		if (href == asset.value().end() || !href->is_string()) {
+			continue;
+		}
+		auto name = href->get<std::string>();
+		if (StringUtil::StartsWith(name, prefix)) {
+			name = name.substr(prefix.size());
+		} else if (StringUtil::StartsWith(name, "./")) {
+			name = name.substr(2);
+		}
+		if (!StringUtil::EndsWith(name, ".parquet") || name.find_first_of("/\\:?#") != std::string::npos) {
+			continue;
+		}
+		paths.push_back(fs.JoinPath(directory, name));
+	}
+	return paths;
+}
+
+//! A package's Parquet files at a location that cannot be listed. `metadata.json`'s
+//! assets name them, an extension's object table included. A package whose Item
+//! declares no Parquet asset (the inventory is a SHOULD) is probed for each file the
+//! specification names instead, which cannot find an extension's object table.
+std::vector<std::string> UnlistablePackageFiles(ClientContext &context, const std::string &directory,
+                                                const std::set<std::string> &known) {
+	ExtensionHelper::AutoLoadExtension(context, "httpfs");
+	auto &fs = FileSystem::GetFileSystem(context);
+	auto paths = AssetPackageFiles(context, fs, directory);
+	if (!paths.empty()) {
+		return paths;
+	}
+	for (const auto &table : known) {
+		const auto path = fs.JoinPath(directory, table + ".parquet");
+		bool exists = false;
+		try {
+			exists = fs.FileExists(path);
+		} catch (const std::exception &) {
+			exists = false;
+		}
+		if (exists) {
+			paths.push_back(path);
+		}
+	}
+	return paths;
+}
+
 } // namespace
 
 std::string BuildReadSQL(ClientContext &context, const std::string &directory_arg, const std::string &schema) {
@@ -492,8 +578,9 @@ std::string BuildReadSQL(ClientContext &context, const std::string &directory_ar
 	// The file list comes from a glob at plan time -- no SQL, no data read. A glob,
 	// not a directory listing: under DuckDB-Wasm a package is a set of files
 	// registered by name, with no directory entry to list or test for, and the glob
-	// is what finds them. Only files this specification names are adopted; anything
-	// else is left alone rather than guessed at.
+	// is what finds them. Plain HTTP(S) cannot be globbed either, so there the list
+	// comes from metadata.json's assets. Only files this specification names are
+	// adopted; anything else is left alone rather than guessed at.
 	std::set<std::string> known;
 	for (const auto &name : ModuleTableNames()) {
 		known.insert(name);
@@ -503,10 +590,13 @@ std::string BuildReadSQL(ClientContext &context, const std::string &directory_ar
 	}
 
 	Connection connection(DatabaseInstance::GetDatabase(context));
+	const bool unlistable = IsUnlistable(directory);
+	const auto paths =
+	    unlistable ? UnlistablePackageFiles(context, directory, known) : GlobbedPackageFiles(fs, directory);
 	std::vector<std::string> found;
 	std::set<std::string> extension_tables;
-	for (const auto &info : fs.Glob(fs.JoinPath(directory, "*.parquet"))) {
-		const auto name = fs.ExtractName(info.path);
+	for (const auto &path : paths) {
+		const auto name = fs.ExtractName(path);
 		const auto suffix = std::string(".parquet");
 		if (name.size() <= suffix.size() || name.compare(name.size() - suffix.size(), suffix.size(), suffix) != 0) {
 			continue;
@@ -517,12 +607,17 @@ std::string BuildReadSQL(ClientContext &context, const std::string &directory_ar
 		}
 		if (known.count(table) > 0) {
 			found.push_back(table);
-		} else if (IsExtensionObjectFile(connection, info.path, table)) {
+		} else if (IsExtensionObjectFile(connection, path, table)) {
 			found.push_back(table);
 			extension_tables.insert(table);
 		}
 	}
 	if (found.empty()) {
+		if (unlistable) {
+			throw BinderException("cityparquet_read: '%s' has no metadata.json naming a CityParquet object table or "
+			                      "sidecar among its assets, and none of the files the specification names",
+			                      directory_arg);
+		}
 		if (!fs.DirectoryExists(directory)) {
 			throw BinderException("cityparquet_read: no such directory '%s'", directory_arg);
 		}
