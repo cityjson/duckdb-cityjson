@@ -59,7 +59,18 @@ static bool IsLikelyCityJSONSeqContent(const std::string &content) {
 	bool has_city_objects = first_line.find("\"CityObjects\"") != std::string::npos;
 
 	// If it has CityJSON type but no CityObjects, likely metadata line
-	return has_cityjson_type && !has_city_objects;
+	if (!has_cityjson_type || has_city_objects) {
+		return false;
+	}
+
+	// A CityJSONSeq header is one complete JSON object on its own line. A CityJSON
+	// document can also have "type":"CityJSON" on its first line, with "CityObjects" on a
+	// later line. That first line is only the start of the object, and does not parse.
+	try {
+		return json_utils::ParseJson(first_line).is_object();
+	} catch (const std::exception &) {
+		return false;
+	}
 }
 
 std::unique_ptr<CityJSONReader> OpenCityJSONSeqFile(duckdb::ClientContext &context, const std::string &file_name,

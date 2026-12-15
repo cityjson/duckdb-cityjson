@@ -230,3 +230,10 @@ Hand-made. `extension_own_file.city.json` holds one `+ThermalZone` of the Energy
 extension, a class whose name is no core class. `extension_specialised.city.json` is the
 same file with the extension's declaration carrying an `extraCityObjects` schema for
 `+ThermalZone` whose `allOf` refers to `cityobjects.schema.json#/_AbstractBuilding`.
+
+## multiline_header.city.json
+
+Hand-made. A CityJSON document with one `GenericCityObject`, written over four lines.
+Its first line holds `"type":"CityJSON"` and no `"CityObjects"`, which is what a
+CityJSONSeq header line holds too, but the line is only the start of one JSON object.
+`cityjson_format_detection.test` reads it with `read_cityjson`.

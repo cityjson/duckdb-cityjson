@@ -1,0 +1,58 @@
+# name: test/sql/cityjson_format_detection.test
+# description: read_cityjson tells a CityJSON document from a CityJSONSeq by content, not by its first line alone
+# group: [sql]
+
+require cityjson
+
+# A .city.json name can hold either format, so the reader looks at the content. A
+# CityJSONSeq starts with a line that is one complete CityJSON object. A CityJSON
+# document can also start with "type":"CityJSON" on its first line, with
+# "CityObjects" on a later line. multiline_header.city.json is such a document: its
+# first line is only the start of one JSON object.
+
+query I
+SELECT COUNT(*) FROM read_cityjson('test/data/multiline_header.city.json');
+----
+1
+
+query TT
+SELECT id, object_type FROM read_cityjson('test/data/multiline_header.city.json');
+----
+g1	GenericCityObject
+
+query T
+SELECT version FROM cityjson_metadata('test/data/multiline_header.city.json');
+----
+2.0
+
+statement ok
+CREATE SCHEMA city;
+
+statement ok
+PRAGMA cityparquet_init('city');
+
+statement ok
+PRAGMA insert_cityjson('city', 'test/data/multiline_header.city.json');
+
+query T
+SELECT id FROM city.generics;
+----
+g1
+
+# read_cityjsonseq stays strict: the document is not a CityJSONSeq.
+statement error
+SELECT * FROM read_cityjsonseq('test/data/multiline_header.city.json');
+----
+First line must be CityJSON metadata
+
+# A real CityJSONSeq under a .city.json name is still read as one. The copy is
+# sample.city.jsonl, whose first line is a complete header with no CityObjects.
+statement ok
+COPY (SELECT content FROM read_text('test/data/sample.city.jsonl'))
+TO '{TEST_DIR}/sample_seq.city.json' (FORMAT csv, header false, quote '', escape '', delimiter '\x01');
+
+query TT
+SELECT id, object_type FROM read_cityjson('{TEST_DIR}/sample_seq.city.json') ORDER BY id;
+----
+building1	Building
+building2	Building
