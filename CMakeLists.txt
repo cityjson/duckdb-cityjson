@@ -72,10 +72,12 @@ if(CITYJSON_ENABLE_CITYGML)
 
   # cargo also links a dynamic library of a dependency that declares one
   # (cjseq), and rustc asks for libgcc_eh there. Rtools' static MinGW toolchain
-  # has none (its libgcc holds the unwinder), so an empty archive stands in.
+  # has none (its libgcc holds the unwinder), so a linker script that names
+  # nothing stands in.
   if(MINGW)
     set(CITYGML_MINGW_LIB_DIR "${CMAKE_CURRENT_BINARY_DIR}/citygml-mingw-lib")
-    file(WRITE "${CITYGML_MINGW_LIB_DIR}/libgcc_eh.a" "!<arch>\n")
+    file(WRITE "${CITYGML_MINGW_LIB_DIR}/libgcc_eh.a"
+         "/* nothing: libgcc holds the unwinder */\n")
     corrosion_set_env_vars(
       citygml_ffi
       "CARGO_TARGET_X86_64_PC_WINDOWS_GNU_RUSTFLAGS=-L native=${CITYGML_MINGW_LIB_DIR}"
