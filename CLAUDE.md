@@ -176,7 +176,7 @@ hook already excludes it.
   `scan_function.cpp`.
 - **A new predefined column**: add to `GetDefinedColumns()` (`column_types.cpp`),
   handle it in `CityObjectUtils::GetAttributeValue()`, and check whether
-  `IsPredefinedColumn()` needs it.
+  `IsReservedColumnName()` needs it.
 - Read [docs/TRAPS.md](docs/TRAPS.md) for the layer first.
 
 ## References
