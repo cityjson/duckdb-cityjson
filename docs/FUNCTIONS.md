@@ -815,14 +815,28 @@ SELECT id, object_type FROM bag.building
 WHERE bbox.xmin > 85000 AND bbox.xmax < 85500 AND bbox.ymin > 446000 AND bbox.ymax < 446500;
 ```
 
-The schema is read-only. The functions that add to, change, validate or write a
-package (`insert_cityjson`, `cityparquet_merge`, `cityparquet_validate`,
-`cityparquet_write` and the mutation pragmas) work on tables, and refuse a schema
-of views by naming `cityparquet_load`. A view reads its file again on every query;
-for many queries over a small package, tables are faster.
+What only selects from a package works on the views as it does on tables:
+`cityparquet_validate`, `cityparquet_orphans`, `cityparquet_write`, and
+`cityparquet_merge` with the views as its source. So a remote package can be
+validated, copied, or merged into a local one without loading it first, and a
+filtered part of it becomes a package of its own:
 
-**Use `cityparquet_load` to edit, validate or write a package.** Each file is read
-in full into a **table**:
+```sql
+CREATE SCHEMA part;
+CREATE TABLE part.building AS SELECT * FROM bag.building WHERE bbox.xmin > 85000 AND bbox.xmax < 85500;
+CREATE TABLE part.__cityparquet AS SELECT * FROM bag.__cityparquet WHERE table_name = 'building';
+SELECT * FROM cityparquet_write('part', 'out/');
+```
+
+The views cannot be changed. The functions that insert into, update or delete
+from a package (`insert_cityjson` and its siblings, the mutation pragmas,
+`cityparquet_vacuum`, `cityparquet_reconcile`, and `cityparquet_merge` with the
+views as its destination) refuse a schema of views by naming `cityparquet_load`.
+A view reads its file again on every query; for many queries over a small
+package, tables are faster.
+
+**Use `cityparquet_load` to change a package.** Each file is read in full into a
+**table**:
 
 ```sql
 PRAGMA cityparquet_load('./data/delft', 'delft');

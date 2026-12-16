@@ -230,9 +230,11 @@ it, and the insert pragmas do when they create it.
 Two loaders build that schema. `cityparquet_read` makes each file a **view over
 `read_parquet`**, for querying a package where it lies: DuckDB inlines a view, so
 projection and filters reach the Parquet scan and a remote package costs the bytes
-a query needs. `cityparquet_load` materialises each file as a table, which is what
-every editing, validating and writing function works on; they refuse a schema of
-views. Both find the files the same way — a glob, or `metadata.json`'s assets
+a query needs. `cityparquet_load` materialises each file as a table. A function
+that only selects from the package (validate, orphans, write, merge's source)
+takes either, asking for `PackageAccess::READ`; one that changes it asks for
+`EDIT` and refuses a schema of views. The writer places a table's rows by `rowid`,
+which a view lacks, so it numbers a view's rows in scan order instead. Both find the files the same way — a glob, or `metadata.json`'s assets
 where a location cannot be listed.
 
 **The central design decision: these functions generate SQL rather than execute

@@ -99,9 +99,8 @@ std::string HierarchyPhase(ClientContext &context, const std::string &schema,
 }
 
 bool HasBboxColumn(ClientContext &context, const std::string &schema, const std::string &table) {
-	auto &entry = LookupTable(context, schema, table);
-	for (auto &column : entry.Cast<TableCatalogEntry>().GetColumns().Logical()) {
-		if (column.Name() == "bbox") {
+	for (const auto &column : TableColumns(context, schema, table)) {
+		if (StringUtil::Lower(column.name) == "bbox") {
 			return true;
 		}
 	}
