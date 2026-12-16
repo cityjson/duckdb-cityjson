@@ -91,7 +91,8 @@ outside the justfile, means setting `VCPKG_TOOLCHAIN_PATH` yourself.
 **CityGML needs a Rust toolchain.** `CITYJSON_ENABLE_CITYGML` is on by default:
 CMake fetches Corrosion, which runs cargo on `rust/citygml-ffi` with the committed
 `Cargo.lock`. `EXT_FLAGS=-DCITYJSON_ENABLE_CITYGML=OFF` builds without it and without
-the CityGML functions. The crate has its own tests (`cargo test` in
+the CityGML functions, as the `wasm_threads` build always is (`CMakeLists.txt`
+says why). The crate has its own tests (`cargo test` in
 `rust/citygml-ffi`), which drive the interface the way the extension does; a change
 to an exported function changes `citygml_ffi.h` in the same commit.
 `cargo run --example expected -- <files.gml>` rewrites the `.city.jsonl` beside each

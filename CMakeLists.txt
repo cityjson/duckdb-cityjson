@@ -31,6 +31,15 @@ include_directories(src/include)
 # toolchain; OFF builds the extension without CityGML.
 option(CITYJSON_ENABLE_CITYGML "Enable CityGML support (needs Rust)" ON)
 
+# wasm_threads builds without it: it links with shared memory, which refuses
+# Rust's prebuilt standard library for wasm32-unknown-emscripten (built without
+# atomics).
+if(CITYJSON_ENABLE_CITYGML AND "${DUCKDB_EXPLICIT_PLATFORM}" STREQUAL
+                               "wasm_threads")
+  message(STATUS "CityGML support is not built for wasm_threads")
+  set(CITYJSON_ENABLE_CITYGML OFF)
+endif()
+
 if(CITYJSON_ENABLE_CITYGML)
   # extension-ci-tools' Makefile passes Rust_CARGO_TARGET where the host
   # toolchain is not the target (macOS cross builds, the Windows GNU platforms).
@@ -60,6 +69,18 @@ if(CITYJSON_ENABLE_CITYGML)
     CRATE_TYPES
     staticlib
     LOCKED)
+
+  # cargo also links a dynamic library of a dependency that declares one
+  # (cjseq), and rustc asks for libgcc_eh there. Rtools' static MinGW toolchain
+  # has none (its libgcc holds the unwinder), so an empty archive stands in.
+  if(MINGW)
+    set(CITYGML_MINGW_LIB_DIR "${CMAKE_CURRENT_BINARY_DIR}/citygml-mingw-lib")
+    file(WRITE "${CITYGML_MINGW_LIB_DIR}/libgcc_eh.a" "!<arch>\n")
+    corrosion_set_env_vars(
+      citygml_ffi
+      "CARGO_TARGET_X86_64_PC_WINDOWS_GNU_RUSTFLAGS=-L native=${CITYGML_MINGW_LIB_DIR}"
+    )
+  endif()
 endif()
 
 set(EXTENSION_SOURCES

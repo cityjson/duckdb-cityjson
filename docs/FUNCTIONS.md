@@ -466,8 +466,8 @@ FROM read_cityjsonseq('roundtrip.city.jsonl') WHERE geometry_lod2_2 IS NOT NULL 
 CityGML 2.0 and 3.0, read into the same columns as CityJSON and written back
 from them. The parsing and the serialising are the
 [`citygml`](https://crates.io/crates/citygml-rs) Rust crates', linked into the
-extension; a build made without Rust (`-DCITYJSON_ENABLE_CITYGML=OFF`) has none
-of the functions below.
+extension; a build made without Rust (`-DCITYJSON_ENABLE_CITYGML=OFF`) and the
+`wasm_threads` build have none of the functions below.
 
 The examples read the documents under `test/data/citygml/`.
 
