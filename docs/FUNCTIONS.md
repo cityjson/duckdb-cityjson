@@ -397,7 +397,7 @@ reserved columns are never declared as an attribute column:
   is not a JSON object, or a member that duplicates an attribute column, is an
   error;
 - `address` becomes the CityObject's `address` member, each field under the
-  member name it is read from and `location` a `MultiPoint` into the written
+  member name it is read from and `location` a `MultiPoint` of `lod` `"1"` into the written
   vertex pool (CityJSON and CityJSONSeq; FlatCityBuf and the mesh formats carry
   no address);
 - `implicit_geometry` becomes a `GeometryInstance` in the CityObject's

@@ -50,7 +50,7 @@ TO '{TEST_DIR}/address.city.jsonl' (FORMAT cityjsonseq);
 # The member is the CityObject's `address`, under the names it was read from, with the
 # location a MultiPoint indexing the feature's vertices.
 query I
-SELECT regexp_matches(content, '"address":\[\{"administrativeArea":"Uusimaa","country":"Finland","freeText":"Main entrance","locality":"Helsinki","location":\{"boundaries":\[[0-9]+,[0-9]+\],"type":"MultiPoint"\},"postBox":"PL 1","postcode":"00100","thoroughfareName":"Mannerheimintie","thoroughfareNumber":"1"\},\{"locality":"Espoo"\}\]')
+SELECT regexp_matches(content, '"address":\[\{"administrativeArea":"Uusimaa","country":"Finland","freeText":"Main entrance","locality":"Helsinki","location":\{"boundaries":\[[0-9]+,[0-9]+\],"lod":"1","type":"MultiPoint"\},"postBox":"PL 1","postcode":"00100","thoroughfareName":"Mannerheimintie","thoroughfareNumber":"1"\},\{"locality":"Espoo"\}\]')
 FROM read_text('{TEST_DIR}/address.city.jsonl');
 ----
 true

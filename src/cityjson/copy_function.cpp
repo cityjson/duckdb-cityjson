@@ -2374,7 +2374,8 @@ void CityJSONCopyToSink(ExecutionContext &context, FunctionData &bind_data_p, Gl
 								    "object %s: address location is a WKB %s, not the MultiPointZ the spec requires",
 								    city_obj_id, decoded.cityjson_type);
 							}
-							address["location"] = {{"type", "MultiPoint"}, {"boundaries", decoded.boundaries}};
+							address["location"] = {
+							    {"type", "MultiPoint"}, {"lod", "1"}, {"boundaries", decoded.boundaries}};
 							continue;
 						}
 						for (const auto &name : AddressMemberNames()) {
