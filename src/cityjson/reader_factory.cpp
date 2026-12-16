@@ -6,6 +6,9 @@
 #ifdef CITYJSON_HAS_FCB
 #include "cityjson/flatcitybuf_reader.hpp"
 #endif
+#ifdef CITYJSON_HAS_CITYGML
+#include "cityjson/citygml_reader.hpp"
+#endif
 #include <algorithm>
 
 namespace duckdb {
@@ -81,6 +84,13 @@ std::unique_ptr<CityJSONReader> OpenAnyCityJSONFile(duckdb::ClientContext &conte
 	}
 #endif
 
+#ifdef CITYJSON_HAS_CITYGML
+	// CityGML — converted to CityJSON features as it is read
+	if (HasCityGMLExtension(file_name)) {
+		return std::make_unique<CityGMLReader>(context, file_name, sample_lines);
+	}
+#endif
+
 	// Try to detect format from extension first
 	if (EndsWith(file_name, ".city.jsonl") || EndsWith(file_name, ".jsonl")) {
 		return std::make_unique<LocalCityJSONSeqReader>(context, file_name, sample_lines);
@@ -98,6 +108,11 @@ std::unique_ptr<CityJSONReader> OpenAnyCityJSONFile(duckdb::ClientContext &conte
 
 	// Unknown extension - try to auto-detect from content
 	auto content = json_utils::ReadFileContent(context, file_name);
+#ifdef CITYJSON_HAS_CITYGML
+	if (LooksLikeXml(content)) {
+		return std::make_unique<CityGMLReader>(context, file_name, sample_lines);
+	}
+#endif
 	if (IsLikelyCityJSONSeqContent(content)) {
 		return std::make_unique<LocalCityJSONSeqReader>(context, file_name, sample_lines);
 	} else {
@@ -116,6 +131,12 @@ std::unique_ptr<CityJSONReader> OpenCityJSONFileOfKind(duckdb::ClientContext &co
 		return std::make_unique<FlatCityBufReader>(context, file_name, file_name, sample_lines);
 #else
 		throw NotImplementedException("flatcitybuf support is not compiled in");
+#endif
+	case ReaderKind::CityGML:
+#ifdef CITYJSON_HAS_CITYGML
+		return std::make_unique<CityGMLReader>(context, file_name, sample_lines);
+#else
+		throw NotImplementedException("CityGML support is not compiled in");
 #endif
 	case ReaderKind::Obj: {
 		OBJReadOptions options;
@@ -139,6 +160,9 @@ ReaderKind ReaderKindForFunction(const std::string &read_function) {
 	if (read_function == "read_obj") {
 		return ReaderKind::Obj;
 	}
+	if (read_function == "read_citygml") {
+		return ReaderKind::CityGML;
+	}
 	return ReaderKind::Auto;
 }
 
@@ -152,6 +176,9 @@ ReaderKind ReaderKindForPath(const std::string &path) {
 	}
 	if (StringUtil::EndsWith(lower, ".jsonl")) {
 		return ReaderKind::CityJSONSeq;
+	}
+	if (StringUtil::EndsWith(lower, ".gml") || StringUtil::EndsWith(lower, ".xml")) {
+		return ReaderKind::CityGML;
 	}
 	return ReaderKind::Auto;
 }

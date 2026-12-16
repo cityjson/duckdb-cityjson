@@ -25,17 +25,17 @@ set(LOADABLE_EXTENSION_NAME ${TARGET_NAME}_loadable_extension)
 project(${TARGET_NAME})
 include_directories(src/include)
 
-# CityGML 2.0 / 3.0 support. The parsing and serialising are the `citygml`
-# Rust crates'; rust/citygml-ffi wraps them in a C interface and is built by
-# cargo, through Corrosion, into a static library this extension links.
-# Needs a Rust toolchain; OFF builds the extension without CityGML.
+# CityGML 2.0 / 3.0 support. The parsing and serialising are the `citygml` Rust
+# crates'; rust/citygml-ffi wraps them in a C interface and is built by cargo,
+# through Corrosion, into a static library this extension links. Needs a Rust
+# toolchain; OFF builds the extension without CityGML.
 option(CITYJSON_ENABLE_CITYGML "Enable CityGML support (needs Rust)" ON)
 
 if(CITYJSON_ENABLE_CITYGML)
   # extension-ci-tools' Makefile passes Rust_CARGO_TARGET where the host
-  # toolchain is not the target (macOS cross builds, the Windows GNU
-  # platforms). Two cases are left to name here. A wasm build is recognised by
-  # the toolchain, never by which rustup targets happen to be installed.
+  # toolchain is not the target (macOS cross builds, the Windows GNU platforms).
+  # Two cases are left to name here. A wasm build is recognised by the
+  # toolchain, never by which rustup targets happen to be installed.
   if(NOT Rust_CARGO_TARGET)
     if(EMSCRIPTEN)
       set(Rust_CARGO_TARGET "wasm32-unknown-emscripten")
@@ -110,6 +110,8 @@ set(EXTENSION_SOURCES
     src/cityjson/metadata_table_function.cpp
     # CityGML (compiled always but guarded by #ifdef CITYJSON_HAS_CITYGML)
     src/cityjson/citygml_functions.cpp
+    src/cityjson/citygml_reader.cpp
+    src/cityjson/citygml_writer.cpp
     # FlatCityBuf (compiled always but guarded by #ifdef CITYJSON_HAS_FCB)
     src/cityjson/duckdb_fs_range_reader.cpp
     src/cityjson/fcb_selective_convert.cpp

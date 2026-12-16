@@ -177,16 +177,38 @@ public:
 	 */
 	std::optional<CityJSONFeature> ReadNextFeature() const override;
 
+protected:
+	// A reader of something that is not a CityJSONSeq file but yields the same lines
+	// (CityGML, converted as it is read) derives from this one and supplies them: it
+	// constructs with DeferOpen and overrides IsOpen, OpenHandle and NextLine.
+	struct DeferOpen {};
+	LocalCityJSONSeqReader(duckdb::ClientContext &context, const std::string &file_path, size_t sample_lines,
+	                       DeferOpen);
+
+	// Whether the source of lines is open.
+	virtual bool IsOpen() const;
+
+	// Open the source of lines, or reopen it, positioned at the header line.
+	virtual void OpenHandle() const;
+
+	// The next line without its line terminator (every '\r' removed, as FileHandle::ReadLine
+	// does), or nullopt once the stream is exhausted. Reads the handle in fixed-size
+	// chunks, and the stream ends at the first read that returns no bytes -- never at a
+	// comparison of position against size, which a handle need not keep consistent
+	// (a browser file handle under DuckDB-Wasm does not, and the scan never ended).
+	virtual std::optional<std::string> NextLine() const;
+
+	std::string file_path_;              // Path to CityJSONSeq file
+	duckdb::ClientContext &context_;     // DuckDB client context for FileSystem access
+	mutable bool metadata_read_ = false; // Whether the metadata line has been consumed
+
 private:
-	std::string file_path_;          // Path to CityJSONSeq file
-	size_t sample_lines_;            // Number of features to sample for schema inference
-	duckdb::ClientContext &context_; // DuckDB client context for FileSystem access
+	size_t sample_lines_; // Number of features to sample for schema inference
 
 	// Caching fields (mutable for lazy initialization in const methods)
 	mutable std::optional<CityJSON> cached_metadata_;
 	mutable std::optional<std::vector<Column>> cached_columns_;
 	mutable std::unique_ptr<duckdb::FileHandle> handle_; // FileHandle for incremental reads
-	mutable bool metadata_read_ = false;                 // Whether the metadata line has been consumed
 
 	// Line splitting over the handle: bytes read but not yet returned as a line, the
 	// offset of the first unreturned byte, and whether a read has come back empty.
@@ -197,16 +219,6 @@ private:
 	// requests: each Read on an HTTP handle is a range request, and httpfs does not
 	// read ahead on DuckDB 2.0, so a small fixed chunk is one round trip per chunk.
 	mutable idx_t read_chunk_ = 0;
-
-	// Internal helper: open or reopen the file handle positioned at the start
-	void OpenHandle() const;
-
-	// The next line without its line terminator (every '\r' removed, as FileHandle::ReadLine
-	// does), or nullopt once the stream is exhausted. Reads the handle in fixed-size
-	// chunks, and the stream ends at the first read that returns no bytes -- never at a
-	// comparison of position against size, which a handle need not keep consistent
-	// (a browser file handle under DuckDB-Wasm does not, and the scan never ended).
-	std::optional<std::string> NextLine() const;
 
 	// Reposition at the first feature line, so a whole-file or sampling read can run
 	// again on a reader that has already been consumed.
@@ -273,6 +285,8 @@ enum class ReaderKind : uint8_t {
 	FlatCityBuf,
 	//! Wavefront OBJ only, via OBJReader.
 	Obj,
+	//! CityGML 2.0 or 3.0 only, via CityGMLReader.
+	CityGML,
 };
 
 /**

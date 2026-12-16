@@ -27,10 +27,10 @@ void CollectFromTableRef(const TableRef &ref, std::vector<CopySourceRef> &out) {
 		}
 		auto &call = fn.function->Cast<FunctionExpression>();
 
-		// Only the four read functions name a path we can reopen. Anything else in a
+		// Only the read functions name a path we can reopen. Anything else in a
 		// table function position (a read_csv, a range, a join) names no CityJSON file.
 		static const char *const kReadFunctions[] = {"read_cityjson", "read_cityjsonseq", "read_flatcitybuf",
-		                                             "read_obj"};
+		                                             "read_obj", "read_citygml"};
 		bool is_read_function = false;
 		for (auto *name : kReadFunctions) {
 			if (call.FunctionName() == name) {

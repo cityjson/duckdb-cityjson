@@ -300,7 +300,8 @@ std::string BuildInsertSQL(ClientContext &context, const std::string &schema, co
 	read_options.sample_lines = options.sample_lines;
 
 	auto reader = OpenFor(context, reader_function, path, options.sample_lines);
-	auto facts = InspectCityJSONSource(*reader, read_options, reader_function == "read_cityjsonseq");
+	auto facts = InspectCityJSONSource(*reader, read_options,
+	                                   reader_function == "read_cityjsonseq" || reader_function == "read_citygml");
 
 	// ---- CityJSON Extensions (spec 06-extensions.mdx) -----------------------
 	// Every `+` name the source adds is stored with its extension's namespace as a
@@ -942,6 +943,9 @@ std::string PragmaInsert(ClientContext &context, const FunctionParameters &param
 const char kReadCityJSON[] = "read_cityjson";
 const char kReadCityJSONSeq[] = "read_cityjsonseq";
 const char kReadFlatCityBuf[] = "read_flatcitybuf";
+#ifdef CITYJSON_HAS_CITYGML
+const char kReadCityGML[] = "read_citygml";
+#endif
 
 void InsertSQLScalar(DataChunk &args, ExpressionState &state, Vector &result) {
 	auto &context = state.GetContext();
@@ -981,6 +985,10 @@ void RegisterCityParquetInsertFunctions(ExtensionLoader &loader) {
 	            "PRAGMA insert_cityjsonseq('delft', 'tile.city.jsonl', create_tables = true);");
 	RegisterOne(loader, "insert_flatcitybuf", PragmaInsert<kReadFlatCityBuf>, "FlatCityBuf",
 	            "PRAGMA insert_flatcitybuf('delft', 'tile.fcb', create_tables = true);");
+#ifdef CITYJSON_HAS_CITYGML
+	RegisterOne(loader, "insert_citygml", PragmaInsert<kReadCityGML>, "CityGML 2.0 or 3.0",
+	            "PRAGMA insert_citygml('delft', 'tile.gml', create_tables = true);");
+#endif
 
 	ScalarFunction insert_sql("insert_cityjson_sql",
 	                          {LogicalType(LogicalTypeId::VARCHAR), LogicalType(LogicalTypeId::VARCHAR)},

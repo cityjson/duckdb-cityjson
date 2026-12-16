@@ -29,8 +29,17 @@ constexpr idx_t REMOTE_MAXIMUM_READ_CHUNK = idx_t(32) * 1024 * 1024;
 
 LocalCityJSONSeqReader::LocalCityJSONSeqReader(duckdb::ClientContext &context, const std::string &file_path,
                                                size_t sample_lines)
-    : file_path_(file_path), sample_lines_(sample_lines), context_(context) {
+    : file_path_(file_path), context_(context), sample_lines_(sample_lines) {
 	OpenHandle();
+}
+
+LocalCityJSONSeqReader::LocalCityJSONSeqReader(duckdb::ClientContext &context, const std::string &file_path,
+                                               size_t sample_lines, DeferOpen)
+    : file_path_(file_path), context_(context), sample_lines_(sample_lines) {
+}
+
+bool LocalCityJSONSeqReader::IsOpen() const {
+	return handle_ != nullptr;
 }
 
 // ============================================================
@@ -112,7 +121,7 @@ CityJSON LocalCityJSONSeqReader::ReadMetadata() const {
 		return cached_metadata_.value();
 	}
 
-	if (!handle_) {
+	if (!IsOpen()) {
 		OpenHandle();
 	}
 
@@ -155,7 +164,7 @@ CityJSON LocalCityJSONSeqReader::ReadMetadata() const {
 // ============================================================
 
 std::optional<CityJSONFeature> LocalCityJSONSeqReader::ReadNextFeature() const {
-	if (!handle_) {
+	if (!IsOpen()) {
 		OpenHandle();
 	}
 
@@ -242,7 +251,7 @@ CityJSONFeatureChunk LocalCityJSONSeqReader::ReadAllChunks() const {
 // ============================================================
 
 size_t LocalCityJSONSeqReader::CountCityObjects() const {
-	if (!handle_) {
+	if (!IsOpen()) {
 		OpenHandle();
 	}
 

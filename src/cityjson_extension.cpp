@@ -101,6 +101,7 @@ static void LoadInternal(ExtensionLoader &loader) {
 #ifdef CITYJSON_HAS_CITYGML
 	// Register CityGML functions
 	cityjson::RegisterCityGMLFunctions(loader);
+	cityjson::RegisterCityGMLCopyFunction(loader);
 #endif
 }
 

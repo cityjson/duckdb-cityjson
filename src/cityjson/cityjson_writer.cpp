@@ -437,14 +437,11 @@ void CityJSONWriter::WriteCityJSON(
 // WriteCityJSONSeq
 // ============================================================
 
-void CityJSONWriter::WriteCityJSONSeq(
-    FileSystem &fs, const std::string &file_path, const CityJSONWriteMetadata &metadata,
+void CityJSONWriter::EmitCityJSONSeq(
+    const CityJSONWriteMetadata &metadata,
     const std::map<std::string, std::vector<std::pair<std::string, json>>> &feature_objects,
     const std::vector<std::string> &feature_order, const std::optional<json> &appearance_header,
-    const std::map<std::string, json> &appearance_by_feature) {
-	FileOutput output(fs, file_path);
-	auto &out = output.Stream();
-
+    const std::map<std::string, json> &appearance_by_feature, const std::function<void(const std::string &)> &line) {
 	// Line 1: metadata header
 	json header;
 	header["type"] = "CityJSON";
@@ -489,7 +486,7 @@ void CityJSONWriter::WriteCityJSONSeq(
 		header["appearance"] = appearance_header.value();
 	}
 
-	out << header.dump() << "\n";
+	line(header.dump());
 
 	// Line 2+: one CityJSONFeature per feature_id, with per-feature vertex pool
 	for (const auto &fid : feature_order) {
@@ -538,8 +535,19 @@ void CityJSONWriter::WriteCityJSONSeq(
 			feature["vertices"].push_back(json::array({v[0], v[1], v[2]}));
 		}
 
-		out << feature.dump() << "\n";
+		line(feature.dump());
 	}
+}
+
+void CityJSONWriter::WriteCityJSONSeq(
+    FileSystem &fs, const std::string &file_path, const CityJSONWriteMetadata &metadata,
+    const std::map<std::string, std::vector<std::pair<std::string, json>>> &feature_objects,
+    const std::vector<std::string> &feature_order, const std::optional<json> &appearance_header,
+    const std::map<std::string, json> &appearance_by_feature) {
+	FileOutput output(fs, file_path);
+	auto &out = output.Stream();
+	EmitCityJSONSeq(metadata, feature_objects, feature_order, appearance_header, appearance_by_feature,
+	                [&out](const std::string &text) { out << text << "\n"; });
 	output.Close();
 }
 
