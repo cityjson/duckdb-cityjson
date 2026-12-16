@@ -168,16 +168,15 @@ struct WriteGlobalState : public GlobalTableFunctionState {
 //! DuckDB type of one column.
 LogicalType ColumnDuckType(ClientContext &context, const std::string &schema, const std::string &table,
                            const std::string &column) {
-	auto &entry = LookupTable(context, schema, table);
-	for (auto &existing : entry.Cast<TableCatalogEntry>().GetColumns().Logical()) {
-		if (existing.Name() == column) {
-			return existing.Type();
+	for (const auto &existing : TableColumns(context, schema, table)) {
+		if (StringUtil::Lower(existing.name) == StringUtil::Lower(column)) {
+			return existing.type;
 		}
 	}
 	return LogicalType(LogicalTypeId::INVALID);
 }
 
-std::string ColumnExpression(const ColumnDefinition &column, const std::set<std::string> &legal_geometry,
+std::string ColumnExpression(const ColumnInfo &column, const std::set<std::string> &legal_geometry,
                              const std::string &crs);
 
 //! A COPY source list that converts any DuckDB-native GEOMETRY column back to WKB
@@ -220,7 +219,6 @@ std::string ColumnExpression(const ColumnDefinition &column, const std::set<std:
 std::string CopySourceList(ClientContext &context, const std::string &schema, const std::string &table,
                            const std::set<std::string> &legal_geometry, const std::string &crs,
                            const std::set<std::string> *populated_lods) {
-	auto &entry = LookupTable(context, schema, table);
 	static const std::vector<std::string> head = {"id",       "feature_id",     "object_type", "parents",
 	                                              "children", "children_roles", "address",     "bbox"};
 	static const std::vector<std::string> group = {"geometry_lod", "geometry_properties_lod", "material_lod",
@@ -228,8 +226,8 @@ std::string CopySourceList(ClientContext &context, const std::string &schema, co
 	// (rank, LoD major, LoD minor, kind, table position): stable whatever the input.
 	std::vector<std::pair<std::array<int64_t, 5>, std::string>> ranked;
 	int64_t position = 0;
-	for (auto &column : entry.Cast<TableCatalogEntry>().GetColumns().Logical()) {
-		const auto lowered = StringUtil::Lower(column.Name().GetIdentifierName());
+	for (const auto &column : TableColumns(context, schema, table)) {
+		const auto lowered = StringUtil::Lower(column.name);
 		std::array<int64_t, 5> rank {3, 0, 0, 0, position++};
 		const auto in_head = std::find(head.begin(), head.end(), lowered);
 		if (populated_lods != nullptr && in_head != head.end()) {
@@ -272,20 +270,20 @@ std::string CopySourceList(ClientContext &context, const std::string &schema, co
 
 //! One column of CopySourceList: the JSON columns typed JSON, a declared geometry
 //! column GEOMETRY, every other geometry WKB.
-std::string ColumnExpression(const ColumnDefinition &column, const std::set<std::string> &legal_geometry,
+std::string ColumnExpression(const ColumnInfo &column, const std::set<std::string> &legal_geometry,
                              const std::string &crs) {
 	{
-		const auto quoted = SQLIdentifier::ToString(column.Name().GetIdentifierName());
+		const auto quoted = SQLIdentifier::ToString(column.name);
 		// `other` by name; a JSON attribute column (an object or heterogeneous array,
 		// spec 02-object-table-schema.mdx) by its type. Both are checked to parse.
-		if (column.Name() == "other" || column.Type().IsJSONType()) {
+		if (column.name == "other" || column.type.IsJSONType()) {
 			return "cityparquet_json(CAST(" + quoted + " AS VARCHAR)) AS " + quoted;
 		}
-		if (HasSurfacesField(column.Type())) {
+		if (HasSurfacesField(column.type)) {
 			// Rebuilt field by field so only `surfaces` changes type; the CASE keeps a
 			// NULL struct NULL, which struct_pack alone would turn into a struct of NULLs.
 			vector<string> fields;
-			for (const auto &child : StructType::GetChildTypes(column.Type())) {
+			for (const auto &child : StructType::GetChildTypes(column.type)) {
 				const auto field = SQLIdentifier::ToString(child.first.GetIdentifierName());
 				const auto ref = quoted + "." + field;
 				fields.push_back(field + " := " +
@@ -294,8 +292,8 @@ std::string ColumnExpression(const ColumnDefinition &column, const std::set<std:
 			return "CASE WHEN " + quoted + " IS NULL THEN NULL ELSE struct_pack(" + StringUtil::Join(fields, ", ") +
 			       ") END AS " + quoted;
 		}
-		const auto is_geometry = column.Type().id() == LogicalTypeId::GEOMETRY;
-		if (legal_geometry.count(column.Name().GetIdentifierName()) > 0) {
+		const auto is_geometry = column.type.id() == LogicalTypeId::GEOMETRY;
+		if (legal_geometry.count(column.name) > 0) {
 			// Annotated: keep it GEOMETRY-typed through the COPY, promoting the
 			// WKB blob when the source table holds one.
 			auto expr = is_geometry ? quoted : "ST_GeomFromWKB(" + quoted + ")";
@@ -309,7 +307,7 @@ std::string ColumnExpression(const ColumnDefinition &column, const std::set<std:
 			}
 			return expr + " AS " + quoted;
 		}
-		const auto ref = GeometryColumnRef(quoted, column.Type());
+		const auto ref = GeometryColumnRef(quoted, column.type);
 		return is_geometry ? (ref + " AS " + quoted) : ref;
 	}
 }
@@ -825,8 +823,8 @@ static unique_ptr<GlobalTableFunctionState> WriteInitGlobal(ClientContext &conte
 	auto &bind_data = input.bind_data->Cast<WriteBindData>();
 	auto state = make_uniq<WriteGlobalState>();
 
-	auto object_tables = ObjectTablesInSchema(context, bind_data.schema);
-	auto sidecars = SidecarTablesInSchema(context, bind_data.schema);
+	auto object_tables = ObjectTablesInSchema(context, bind_data.schema, false, PackageAccess::READ);
+	auto sidecars = SidecarTablesInSchema(context, bind_data.schema, PackageAccess::READ);
 
 	// A separate connection: this function must run queries, and the caller's context is
 	// mid-execution and holding its own lock. The consequence is that only COMMITTED
@@ -1055,13 +1053,19 @@ static unique_ptr<GlobalTableFunctionState> WriteInitGlobal(ClientContext &conte
 		// FEATURE_POSITIONS; a feature's other rows keep the table's order, and a row
 		// without a feature_id keeps its own place. That is the reference writer's order:
 		// its sort is stable over features in the order its scan meets their roots.
+		// A table's rows are placed by `rowid`. A view over a Parquet file (a package read
+		// with cityparquet_read) has none, so its rows are numbered as the scan delivers
+		// them, which is the file's order.
+		const auto qualified = QualifiedName(bind_data.catalog, bind_data.schema, table);
+		const auto source = LookupTable(context, bind_data.schema, table).type == CatalogType::VIEW_ENTRY
+		                        ? "(SELECT *, row_number() OVER () AS rowid FROM " + qualified + ")"
+		                        : qualified;
 		std::string order;
 		if (is_object && HasColumn(context, bind_data.schema, table, "feature_id")) {
 			const bool has_id = HasColumn(context, bind_data.schema, table, "id");
 			const std::string root = has_id ? "max(CASE WHEN id = feature_id THEN rowid END), " : "";
 			Run(connection, "CREATE OR REPLACE TEMP TABLE " + std::string(FEATURE_POSITIONS) +
-			                    " AS SELECT feature_id, coalesce(" + root + "min(rowid)) AS position FROM " +
-			                    QualifiedName(bind_data.catalog, bind_data.schema, table) +
+			                    " AS SELECT feature_id, coalesce(" + root + "min(rowid)) AS position FROM " + source +
 			                    " WHERE feature_id IS NOT NULL GROUP BY feature_id;");
 			const std::string rows = "__cityparquet_rows.";
 			if (hilbert) {
@@ -1075,8 +1079,7 @@ static unique_ptr<GlobalTableFunctionState> WriteInitGlobal(ClientContext &conte
 		Run(connection, "COPY (SELECT " +
 		                    CopySourceList(context, bind_data.schema, table, legal_geometry, crs_annotation,
 		                                   is_object ? &populated_lods : nullptr) +
-		                    " FROM " + QualifiedName(bind_data.catalog, bind_data.schema, table) +
-		                    " AS __cityparquet_rows" + order + ") TO " + Literal(path) +
+		                    " FROM " + source + " AS __cityparquet_rows" + order + ") TO " + Literal(path) +
 		                    " (FORMAT PARQUET, GEOPARQUET_VERSION 'none', KV_METADATA {" + kv + "}" +
 		                    BloomCopyOptions(is_object, bind_data.bloom) + ");");
 

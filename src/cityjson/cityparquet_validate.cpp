@@ -43,7 +43,7 @@ bool HasNonNullImplicitGeometryReference(ClientContext &context, const std::stri
 } // namespace
 
 std::string ReferencedIds(ClientContext &context, const std::string &schema, const std::string &sidecar) {
-	auto object_tables = ObjectTablesInSchema(context, schema);
+	auto object_tables = ObjectTablesInSchema(context, schema, false, PackageAccess::READ);
 	std::vector<std::string> terms;
 
 	if (sidecar == "implicit_geometries") {
@@ -79,7 +79,7 @@ std::string ReferencedIds(ClientContext &context, const std::string &schema, con
 		// so a material used only by a relative geometry would otherwise look
 		// unreferenced and be vacuumed out from under the relative geometry that needs it.
 		auto tables = object_tables;
-		for (const auto &sidecar_table : SidecarTablesInSchema(context, schema)) {
+		for (const auto &sidecar_table : SidecarTablesInSchema(context, schema, PackageAccess::READ)) {
 			if (sidecar_table == "implicit_geometries") {
 				tables.push_back(sidecar_table);
 			}
@@ -112,7 +112,7 @@ std::string ReferencedIds(ClientContext &context, const std::string &schema, con
 }
 
 std::string BuildOrphansSQL(ClientContext &context, const std::string &schema) {
-	auto sidecars = SidecarTablesInSchema(context, schema);
+	auto sidecars = SidecarTablesInSchema(context, schema, PackageAccess::READ);
 
 	std::vector<std::string> parts;
 	for (const auto &sidecar : sidecars) {
@@ -233,7 +233,7 @@ void ValidateSQLScalar(DataChunk &args, ExpressionState &state, Vector &result) 
 } // namespace
 
 std::string BuildValidateSQL(ClientContext &context, const std::string &schema) {
-	auto object_tables = ObjectTablesInSchema(context, schema);
+	auto object_tables = ObjectTablesInSchema(context, schema, false, PackageAccess::READ);
 
 	std::string body = "WITH " + AllObjectsCTE(context, schema, object_tables) + "\n";
 	body += StringUtil::Join(Checks(), "\nUNION ALL\n");
