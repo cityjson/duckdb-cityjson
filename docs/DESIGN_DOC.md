@@ -227,6 +227,13 @@ an object table because the bookkeeping table registers it as one — which
 `cityparquet_read` does for a file whose footer declares the namespace that names
 it, and the insert pragmas do when they create it.
 
+`cityparquet_read` materialises each file as a table, which is what every editing,
+validating and writing function works on. `cityparquet_attach` builds the same
+schema out of **views over `read_parquet`**, for querying a package where it lies:
+DuckDB inlines a view, so projection and filters reach the Parquet scan and a
+remote package costs the bytes a query needs. Both find the files the same way —
+a glob, or `metadata.json`'s assets where a location cannot be listed.
+
 **The central design decision: these functions generate SQL rather than execute
 it.** They are DuckDB pragmas whose return value is SQL text, which DuckDB then
 parses and runs in place of the pragma, inside the caller's transaction. So

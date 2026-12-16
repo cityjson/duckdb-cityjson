@@ -118,10 +118,16 @@ std::string AllObjectsCTE(ClientContext &context, const std::string &schema,
 //! True when `schema.table` has a column of this (lower-cased) name.
 bool HasColumn(ClientContext &context, const std::string &schema, const std::string &table, const std::string &column);
 
-//! Loads a CityParquet package directory into `schema`: one table per file found, plus
-//! a `__cityparquet` row per file with the footer's `city` object recovered via
-//! parquet_kv_metadata -- the one thing a hand-rolled read_parquet load throws away.
-std::string BuildReadSQL(ClientContext &context, const std::string &directory, const std::string &schema);
+//! How a package's files become relations: TABLES reads each file in full into a table
+//! the package layer can edit and write; VIEWS leaves each file where it is behind a
+//! view over read_parquet, read-only, which a query prunes and filters at the source.
+enum class PackageLoad { TABLES, VIEWS };
+
+//! Loads a CityParquet package directory into `schema`: one table or view per file
+//! found, plus a `__cityparquet` row per file with the footer's `city` object recovered
+//! via parquet_kv_metadata -- the one thing a hand-rolled read_parquet load throws away.
+std::string BuildReadSQL(ClientContext &context, const std::string &directory, const std::string &schema,
+                         PackageLoad load);
 
 //! Registers cityparquet_init (pragma) and cityparquet_init_sql (scalar).
 void RegisterCityParquetPackageFunctions(ExtensionLoader &loader);

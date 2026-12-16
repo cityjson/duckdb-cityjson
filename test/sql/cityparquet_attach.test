@@ -1,0 +1,72 @@
+# name: test/sql/cityparquet_attach.test
+# description: cityparquet_attach exposes a package's files as views over read_parquet, footers recovered
+# group: [sql]
+
+require cityjson
+
+require parquet
+
+statement ok
+PRAGMA cityparquet_attach('test/data/cityparquet_rs_minimal', 'lazy');
+
+statement ok
+PRAGMA cityparquet_read('test/data/cityparquet_rs_minimal', 'eager');
+
+# Every file is a view; only the bookkeeping is a table.
+query TT
+SELECT table_name, table_type FROM information_schema.tables WHERE table_schema = 'lazy' ORDER BY table_name;
+----
+__cityparquet	BASE TABLE
+bridge	VIEW
+building	VIEW
+generics	VIEW
+implicit_geometries	VIEW
+materials	VIEW
+textures	VIEW
+vegetation	VIEW
+
+# The same footers and the same rows as the materialising loader.
+query I
+SELECT COUNT(*) FROM (
+  (SELECT * FROM eager.__cityparquet EXCEPT ALL SELECT * FROM lazy.__cityparquet)
+  UNION ALL
+  (SELECT * FROM lazy.__cityparquet EXCEPT ALL SELECT * FROM eager.__cityparquet));
+----
+0
+
+query I
+SELECT COUNT(*) FROM (
+  (SELECT * FROM eager.building EXCEPT ALL SELECT * FROM lazy.building)
+  UNION ALL
+  (SELECT * FROM lazy.building EXCEPT ALL SELECT * FROM eager.building));
+----
+0
+
+# A query against a view is planned as a scan of the file: the filter and the one
+# projected column reach the Parquet reader instead of a table read in full.
+query II
+EXPLAIN SELECT id FROM lazy.building WHERE object_type = 'Building';
+----
+physical_plan	<REGEX>:.*PARQUET.*Filters.*object_type.*
+
+# Either loader replaces what the other left in the schema.
+statement ok
+PRAGMA cityparquet_attach('test/data/cityparquet_rs_minimal', 'eager');
+
+query I
+SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = 'eager' AND table_type = 'VIEW';
+----
+7
+
+statement ok
+PRAGMA cityparquet_read('test/data/cityparquet_rs_minimal', 'eager');
+
+query I
+SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = 'eager' AND table_type = 'VIEW';
+----
+0
+
+statement error
+PRAGMA cityparquet_attach('test/data/no_such_package_dir', 'missing');
+----
+cityparquet_attach: no such directory 'test/data/no_such_package_dir'

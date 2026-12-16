@@ -151,6 +151,30 @@ SELECT COUNT(*) FROM (
 ----
 0
 
+# --- cityparquet_attach leaves the hosted files where they are, behind views ---
+statement ok
+PRAGMA cityparquet_attach('https://cityparquet.open3d.city/data/delft', 'attached');
+
+query TT
+SELECT table_name, table_type FROM information_schema.tables WHERE table_schema = 'attached' ORDER BY table_name;
+----
+__cityparquet	BASE TABLE
+building	VIEW
+
+query I
+SELECT COUNT(*) FROM (
+  SELECT * FROM hosted.__cityparquet
+  EXCEPT ALL
+  SELECT * FROM attached.__cityparquet);
+----
+0
+
+query I
+SELECT (SELECT COUNT(*) FROM attached.building WHERE object_type = 'Building') =
+       (SELECT COUNT(*) FROM hosted.building WHERE object_type = 'Building');
+----
+true
+
 # A location that serves neither a metadata.json nor any file the specification names.
 statement error
 PRAGMA cityparquet_read('https://cityparquet.open3d.city/data/no_such_package', 'absent');

@@ -790,10 +790,10 @@ object table because `__cityparquet` registers it as one.
 `__cityparquet` holds one row per package file (`table_name`, `file_name`,
 `role`, `city`), where `city` is the file's recovered Parquet footer.
 
-### Two ways to load a package — and why it matters
+### Loading a package — and why it matters
 
-**Use `cityparquet_read` for an existing package directory.** It loads every file
-*and* recovers each one's Parquet footer:
+**Use `cityparquet_read` for an existing package directory you will edit or write.**
+It loads every file into a table *and* recovers each one's Parquet footer:
 
 ```sql
 PRAGMA cityparquet_read('./data/delft', 'delft');
@@ -827,6 +827,28 @@ name. An object table holding a column whose own name collides with a reserved
 one without being it — an attribute `ID` beside the reserved `id` — is refused:
 no conforming writer produces one, and DuckDB, whose column names are
 case-insensitive, could hold it only renamed.
+
+**Use `cityparquet_attach` to query a package where it is.** It takes the same
+arguments and finds the same files, but each becomes a **view** over
+`read_parquet` instead of a table, so nothing is read until a query runs, and a
+query reads only the columns it projects and the row groups its filters keep.
+The footers are in `__cityparquet` as with `cityparquet_read`:
+
+```sql
+PRAGMA cityparquet_attach('https://cityparquet.open3d.city/data/3dbag', 'bag');
+```
+
+```sql
+SELECT id, object_type FROM bag.building
+WHERE bbox.xmin > 85000 AND bbox.xmax < 85500 AND bbox.ymin > 446000 AND bbox.ymax < 446500;
+```
+
+An attached schema is read-only: the functions that add to, change, validate or
+write a package (`insert_cityjson`, `cityparquet_merge`, `cityparquet_validate`,
+`cityparquet_write` and the mutation pragmas) work on tables and do not see its
+views. Load with `cityparquet_read` for those, or materialise the part
+you need with `CREATE TABLE ... AS SELECT` from a view. Either loader replaces
+what the other left under the same schema and file name.
 
 **A hand-rolled `read_parquet` load is not equivalent.** It gives you the same
 rows, but `read_parquet` returns only the data — the Parquet footer is discarded

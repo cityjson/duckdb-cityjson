@@ -374,7 +374,11 @@ void CityFieldFunction(DataChunk &args, ExpressionState &state, Vector &result) 
 }
 
 std::string PragmaRead(ClientContext &context, const FunctionParameters &parameters) {
-	return BuildReadSQL(context, parameters.values[0].ToString(), parameters.values[1].ToString());
+	return BuildReadSQL(context, parameters.values[0].ToString(), parameters.values[1].ToString(), PackageLoad::TABLES);
+}
+
+std::string PragmaAttach(ClientContext &context, const FunctionParameters &parameters) {
+	return BuildReadSQL(context, parameters.values[0].ToString(), parameters.values[1].ToString(), PackageLoad::VIEWS);
 }
 
 std::string PragmaInit(ClientContext &context, const FunctionParameters &parameters) {
@@ -394,10 +398,10 @@ namespace {
 
 //! A Parquet file's top-level column names as the file spells them, in order: the
 //! root's children in parquet_schema's depth-first listing, each nested subtree skipped.
-std::vector<std::string> FileColumnNames(Connection &connection, const std::string &path) {
+std::vector<std::string> FileColumnNames(Connection &connection, const std::string &path, const std::string &function) {
 	auto result = connection.Query("SELECT name, COALESCE(num_children, 0) FROM parquet_schema(" + Literal(path) + ")");
 	if (result->HasError()) {
-		throw IOException("cityparquet_read: cannot read the schema of '%s': %s", path, result->GetError());
+		throw IOException("%s: cannot read the schema of '%s': %s", function, path, result->GetError());
 	}
 	std::vector<std::pair<std::string, int64_t>> rows;
 	for (auto &row : result->Collection().GetRows()) {
@@ -432,15 +436,15 @@ std::vector<std::string> FileColumnNames(Connection &connection, const std::stri
 //! escaped (`_ID`, spec 02-object-table-schema.mdx, "Column naming and reservation
 //! rules"), and DuckDB, whose column names are case-insensitive, could only hold it
 //! renamed, so it would be written back under a name the source never had.
-void RefuseCollidingColumns(Connection &connection, const std::string &path) {
-	for (const auto &name : FileColumnNames(connection, path)) {
+void RefuseCollidingColumns(Connection &connection, const std::string &path, const std::string &function) {
+	for (const auto &name : FileColumnNames(connection, path, function)) {
 		const auto lowered = StringUtil::Lower(name);
 		if (name != lowered && IsReservedColumnName(name)) {
 			throw InvalidInputException(
-			    "cityparquet_read: '%s' is not a valid CityParquet object table: the column '%s' collides with the "
+			    "%s: '%s' is not a valid CityParquet object table: the column '%s' collides with the "
 			    "reserved column '%s' (names compare case-insensitively); a writer stores a colliding attribute as "
 			    "'_%s' (spec 02-object-table-schema.mdx, \"Column naming and reservation rules\")",
-			    path, name, lowered, name);
+			    function, path, name, lowered, name);
 		}
 	}
 }
@@ -564,9 +568,33 @@ std::vector<std::string> UnlistablePackageFiles(ClientContext &context, const st
 	return paths;
 }
 
+//! The statement that clears `schema.table` for a relation of the other kind: DuckDB
+//! refuses CREATE OR REPLACE across a table and a view, and DROP ... IF EXISTS of the
+//! wrong kind. Empty when the name is free or already holds the wanted kind.
+std::string DropOtherKindSQL(ClientContext &context, const std::string &schema, const std::string &table,
+                             PackageLoad load) {
+	const auto entry =
+	    Catalog::GetEntry(context,
+	                      EntryLookupInfo(CatalogType::TABLE_ENTRY,
+	                                      ::duckdb::QualifiedName(Identifier(), Identifier(schema), Identifier(table))),
+	                      OnEntryNotFound::RETURN_NULL);
+	if (!entry) {
+		return "";
+	}
+	if (load == PackageLoad::VIEWS && entry->type == CatalogType::TABLE_ENTRY) {
+		return "DROP TABLE " + QualifiedName(schema, table) + ";\n";
+	}
+	if (load == PackageLoad::TABLES && entry->type == CatalogType::VIEW_ENTRY) {
+		return "DROP VIEW " + QualifiedName(schema, table) + ";\n";
+	}
+	return "";
+}
+
 } // namespace
 
-std::string BuildReadSQL(ClientContext &context, const std::string &directory_arg, const std::string &schema) {
+std::string BuildReadSQL(ClientContext &context, const std::string &directory_arg, const std::string &schema,
+                         PackageLoad load) {
+	const std::string function = load == PackageLoad::VIEWS ? "cityparquet_attach" : "cityparquet_read";
 	auto &fs = FileSystem::GetFileSystem(context);
 	// `pkg/` and `pkg` name the same package; without this, the file paths below
 	// would carry a doubled separator.
@@ -614,14 +642,14 @@ std::string BuildReadSQL(ClientContext &context, const std::string &directory_ar
 	}
 	if (found.empty()) {
 		if (unlistable) {
-			throw BinderException("cityparquet_read: '%s' has no metadata.json naming a CityParquet object table or "
-			                      "sidecar among its assets, and none of the files the specification names",
-			                      directory_arg);
+			throw BinderException("%s: '%s' has no metadata.json naming a CityParquet object table or sidecar "
+			                      "among its assets, and none of the files the specification names",
+			                      function, directory_arg);
 		}
 		if (!fs.DirectoryExists(directory)) {
-			throw BinderException("cityparquet_read: no such directory '%s'", directory_arg);
+			throw BinderException("%s: no such directory '%s'", function, directory_arg);
 		}
-		throw BinderException("cityparquet_read: '%s' contains no CityParquet object table or sidecar", directory_arg);
+		throw BinderException("%s: '%s' contains no CityParquet object table or sidecar", function, directory_arg);
 	}
 	std::sort(found.begin(), found.end());
 
@@ -637,10 +665,13 @@ std::string BuildReadSQL(ClientContext &context, const std::string &directory_ar
 		    std::find(ModuleTableNames().begin(), ModuleTableNames().end(), table) != ModuleTableNames().end() ||
 		    extension_tables.count(table) > 0;
 		if (is_object) {
-			RefuseCollidingColumns(connection, path);
+			RefuseCollidingColumns(connection, path, function);
 		}
-		sql += "CREATE OR REPLACE TABLE " + QualifiedName(schema, table) + " AS SELECT * FROM read_parquet(" +
-		       Literal(path) + ");\n";
+		// A view is the file itself to the planner: a query against it prunes columns and
+		// pushes its filters into the Parquet scan, where a table is read in full here.
+		sql += DropOtherKindSQL(context, schema, table, load);
+		sql += std::string("CREATE OR REPLACE ") + (load == PackageLoad::VIEWS ? "VIEW " : "TABLE ") +
+		       QualifiedName(schema, table) + " AS SELECT * FROM read_parquet(" + Literal(path) + ");\n";
 		// decode(), not a cast: parquet_kv_metadata returns BLOB, and casting it to
 		// VARCHAR escapes bytes so the JSON no longer parses.
 		sql += "INSERT INTO " + bookkeeping + " (table_name, file_name, role, city) SELECT " + Literal(table) + ", " +
@@ -659,6 +690,17 @@ void RegisterCityParquetPackageFunctions(ExtensionLoader &loader) {
 	     "Loads a CityParquet package directory into a schema, creating it if needed and replacing any "
 	     "same-named table, one table per file, with each file's Parquet footer in __cityparquet.",
 	     "PRAGMA cityparquet_read('./data/delft', 'delft');",
+	     {"cityparquet", "package"}});
+
+	RegisterDocumented(
+	    loader,
+	    PragmaFunction::PragmaCall("cityparquet_attach", PragmaAttach,
+	                               {LogicalType(LogicalTypeId::VARCHAR), LogicalType(LogicalTypeId::VARCHAR)}),
+	    {{"path", "schema"},
+	     "Attaches a CityParquet package directory to a schema read-only, one view per file over read_parquet, so "
+	     "a query prunes columns and pushes filters into the files, with each file's Parquet footer in "
+	     "__cityparquet.",
+	     "PRAGMA cityparquet_attach('https://example.org/delft', 'delft');",
 	     {"cityparquet", "package"}});
 
 	RegisterDocumented(
