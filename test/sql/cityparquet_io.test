@@ -1,5 +1,5 @@
 # name: test/sql/cityparquet_io.test
-# description: cityparquet_write / cityparquet_read — the package round trip
+# description: cityparquet_write / cityparquet_load — the package round trip
 # group: [sql]
 
 require cityjson
@@ -105,10 +105,10 @@ WHERE file = 'metadata.json';
 ----
 1
 
-# cityparquet_read loads the package back, and recovers the footer that a
+# cityparquet_load loads the package back, and recovers the footer that a
 # hand-rolled read_parquet load would have thrown away.
 statement ok
-PRAGMA cityparquet_read('{TEST_DIR}/pkg', 'back');
+PRAGMA cityparquet_load('{TEST_DIR}/pkg', 'back');
 
 query I
 SELECT COUNT(*) FROM back.building;
@@ -135,7 +135,7 @@ SELECT COUNT(*) FROM cityparquet_validation WHERE severity = 'error';
 ----
 0
 
-# cityparquet_read's `read_parquet` promotes geometry_lod0_0 to DuckDB-native
+# cityparquet_load's `read_parquet` promotes geometry_lod0_0 to DuckDB-native
 # GEOMETRY (enable_geoparquet_conversion, on whenever `parquet` is loaded --
 # gated on neither `spatial` being installed nor loaded). cityparquet_reconcile
 # must still run against it, not just the writer that produced the file.
@@ -226,7 +226,7 @@ true
 # metadata cityparquet-rs keeps (city.other.source_metadata); 3DBAG's has no
 # referenceDate, so one is given it here.
 statement ok
-PRAGMA cityparquet_read('test/data/cityparquet_rs_delft', 'dated');
+PRAGMA cityparquet_load('test/data/cityparquet_rs_delft', 'dated');
 
 statement ok
 UPDATE dated.__cityparquet SET city = replace(city, '"source_metadata":{', '"source_metadata":{"referenceDate":"2021-06-30T12:34:56+02:00",')

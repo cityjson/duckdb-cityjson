@@ -118,9 +118,10 @@ std::string AllObjectsCTE(ClientContext &context, const std::string &schema,
 //! True when `schema.table` has a column of this (lower-cased) name.
 bool HasColumn(ClientContext &context, const std::string &schema, const std::string &table, const std::string &column);
 
-//! How a package's files become relations: TABLES reads each file in full into a table
-//! the package layer can edit and write; VIEWS leaves each file where it is behind a
-//! view over read_parquet, read-only, which a query prunes and filters at the source.
+//! How a package's files become relations: VIEWS (cityparquet_read) leaves each file
+//! where it is behind a view over read_parquet, read-only, which a query prunes and
+//! filters at the source; TABLES (cityparquet_load) reads each file in full into a
+//! table the package layer can edit, validate and write.
 enum class PackageLoad { TABLES, VIEWS };
 
 //! Loads a CityParquet package directory into `schema`: one table or view per file

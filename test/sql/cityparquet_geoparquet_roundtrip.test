@@ -15,7 +15,7 @@ statement ok
 CREATE SCHEMA geo_pkg;
 
 statement ok
-PRAGMA cityparquet_read('test/data/cityparquet_rs_minimal', 'geo_pkg');
+PRAGMA cityparquet_load('test/data/cityparquet_rs_minimal', 'geo_pkg');
 
 # Pins the premise: if promotion ever stops firing, this column would be BLOB and
 # the rest of the test would pass vacuously without exercising the GEOMETRY path.

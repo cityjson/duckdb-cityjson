@@ -1,5 +1,5 @@
-# name: test/sql/cityparquet_attach.test
-# description: cityparquet_attach exposes a package's files as views over read_parquet, footers recovered
+# name: test/sql/cityparquet_read_views.test
+# description: cityparquet_read exposes a package's files as views over read_parquet, footers recovered
 # group: [sql]
 
 require cityjson
@@ -7,10 +7,10 @@ require cityjson
 require parquet
 
 statement ok
-PRAGMA cityparquet_attach('test/data/cityparquet_rs_minimal', 'lazy');
+PRAGMA cityparquet_read('test/data/cityparquet_rs_minimal', 'lazy');
 
 statement ok
-PRAGMA cityparquet_read('test/data/cityparquet_rs_minimal', 'eager');
+PRAGMA cityparquet_load('test/data/cityparquet_rs_minimal', 'eager');
 
 # Every file is a view; only the bookkeeping is a table.
 query TT
@@ -51,7 +51,7 @@ physical_plan	<REGEX>:.*PARQUET.*Filters.*object_type.*
 
 # Either loader replaces what the other left in the schema.
 statement ok
-PRAGMA cityparquet_attach('test/data/cityparquet_rs_minimal', 'eager');
+PRAGMA cityparquet_read('test/data/cityparquet_rs_minimal', 'eager');
 
 query I
 SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = 'eager' AND table_type = 'VIEW';
@@ -59,7 +59,7 @@ SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = 'eager' AND 
 7
 
 statement ok
-PRAGMA cityparquet_read('test/data/cityparquet_rs_minimal', 'eager');
+PRAGMA cityparquet_load('test/data/cityparquet_rs_minimal', 'eager');
 
 query I
 SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = 'eager' AND table_type = 'VIEW';
@@ -67,6 +67,18 @@ SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = 'eager' AND 
 0
 
 statement error
-PRAGMA cityparquet_attach('test/data/no_such_package_dir', 'missing');
+PRAGMA cityparquet_read('test/data/no_such_package_dir', 'missing');
 ----
-cityparquet_attach: no such directory 'test/data/no_such_package_dir'
+cityparquet_read: no such directory 'test/data/no_such_package_dir'
+
+# A schema of views is read-only: what edits, validates or writes a package asks for
+# its tables, and says which loader provides them.
+statement error
+PRAGMA cityparquet_validate('lazy');
+----
+load the package with cityparquet_load
+
+statement error
+SELECT * FROM cityparquet_write('lazy', '__TEST_DIR__/lazy_out');
+----
+load the package with cityparquet_load

@@ -123,14 +123,14 @@ WHERE key = 'city';
 ----
 true
 
-# --- cityparquet_read loads a hosted package, footer included ---
+# --- cityparquet_load loads a hosted package, footer included ---
 # Plain HTTP(S) has no directory listing and httpfs refuses a glob there, so the
 # package's files come from the assets of its metadata.json.
 statement ok
-PRAGMA cityparquet_read('https://cityparquet.open3d.city/data/delft', 'hosted');
+PRAGMA cityparquet_load('https://cityparquet.open3d.city/data/delft', 'hosted');
 
 statement ok
-PRAGMA cityparquet_read('https://cityparquet.open3d.city/data/delft/', 'hosted_slashed');
+PRAGMA cityparquet_load('https://cityparquet.open3d.city/data/delft/', 'hosted_slashed');
 
 query I
 SELECT (SELECT COUNT(*) FROM hosted.building) =
@@ -151,9 +151,9 @@ SELECT COUNT(*) FROM (
 ----
 0
 
-# --- cityparquet_attach leaves the hosted files where they are, behind views ---
+# --- cityparquet_read leaves the hosted files where they are, behind views ---
 statement ok
-PRAGMA cityparquet_attach('https://cityparquet.open3d.city/data/delft', 'attached');
+PRAGMA cityparquet_read('https://cityparquet.open3d.city/data/delft', 'attached');
 
 query TT
 SELECT table_name, table_type FROM information_schema.tables WHERE table_schema = 'attached' ORDER BY table_name;

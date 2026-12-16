@@ -129,15 +129,30 @@ std::string Literal(const std::string &text) {
 
 namespace {
 
-//! Lower-cased names of the tables that exist in `schema`.
+//! Lower-cased names of the tables that exist in `schema`. Refuses a schema that holds
+//! a package file as a view, which is how cityparquet_read leaves it: everything that
+//! asks for a package's tables edits, validates or writes them, and a view over a
+//! Parquet file is none of those things' subject.
 std::set<std::string> TablesInSchema(ClientContext &context, const std::string &schema) {
 	std::set<std::string> present;
+	std::string lazy;
 	auto &schema_entry = Catalog::GetSchema(context, Identifier::InvalidCatalog(), Identifier(schema));
 	schema_entry.Scan(context, CatalogType::TABLE_ENTRY, [&](CatalogEntry &entry) {
+		const auto name = StringUtil::Lower(entry.name.GetIdentifierName());
 		if (entry.type == CatalogType::TABLE_ENTRY) {
-			present.insert(StringUtil::Lower(entry.name.GetIdentifierName()));
+			present.insert(name);
+		} else if (entry.type == CatalogType::VIEW_ENTRY && lazy.empty() &&
+		           (std::find(ModuleTableNames().begin(), ModuleTableNames().end(), name) != ModuleTableNames().end() ||
+		            std::find(SidecarTableNames().begin(), SidecarTableNames().end(), name) !=
+		                SidecarTableNames().end())) {
+			lazy = name;
 		}
 	});
+	if (!lazy.empty()) {
+		throw BinderException("cityparquet: '%s.%s' is a view, as cityparquet_read leaves a package's files; load the "
+		                      "package with cityparquet_load to edit, validate or write it",
+		                      schema, lazy);
+	}
 	return present;
 }
 
@@ -374,11 +389,11 @@ void CityFieldFunction(DataChunk &args, ExpressionState &state, Vector &result) 
 }
 
 std::string PragmaRead(ClientContext &context, const FunctionParameters &parameters) {
-	return BuildReadSQL(context, parameters.values[0].ToString(), parameters.values[1].ToString(), PackageLoad::TABLES);
+	return BuildReadSQL(context, parameters.values[0].ToString(), parameters.values[1].ToString(), PackageLoad::VIEWS);
 }
 
-std::string PragmaAttach(ClientContext &context, const FunctionParameters &parameters) {
-	return BuildReadSQL(context, parameters.values[0].ToString(), parameters.values[1].ToString(), PackageLoad::VIEWS);
+std::string PragmaLoad(ClientContext &context, const FunctionParameters &parameters) {
+	return BuildReadSQL(context, parameters.values[0].ToString(), parameters.values[1].ToString(), PackageLoad::TABLES);
 }
 
 std::string PragmaInit(ClientContext &context, const FunctionParameters &parameters) {
@@ -594,7 +609,7 @@ std::string DropOtherKindSQL(ClientContext &context, const std::string &schema, 
 
 std::string BuildReadSQL(ClientContext &context, const std::string &directory_arg, const std::string &schema,
                          PackageLoad load) {
-	const std::string function = load == PackageLoad::VIEWS ? "cityparquet_attach" : "cityparquet_read";
+	const std::string function = load == PackageLoad::VIEWS ? "cityparquet_read" : "cityparquet_load";
 	auto &fs = FileSystem::GetFileSystem(context);
 	// `pkg/` and `pkg` name the same package; without this, the file paths below
 	// would carry a doubled separator.
@@ -687,27 +702,28 @@ void RegisterCityParquetPackageFunctions(ExtensionLoader &loader) {
 	    PragmaFunction::PragmaCall("cityparquet_read", PragmaRead,
 	                               {LogicalType(LogicalTypeId::VARCHAR), LogicalType(LogicalTypeId::VARCHAR)}),
 	    {{"path", "schema"},
-	     "Loads a CityParquet package directory into a schema, creating it if needed and replacing any "
-	     "same-named table, one table per file, with each file's Parquet footer in __cityparquet.",
-	     "PRAGMA cityparquet_read('./data/delft', 'delft');",
+	     "Opens a CityParquet package directory, local or remote, as a read-only schema: one view per file over "
+	     "read_parquet, so a query prunes columns and pushes filters into the files, with each file's Parquet "
+	     "footer in __cityparquet.",
+	     "PRAGMA cityparquet_read('https://example.org/delft', 'delft');",
 	     {"cityparquet", "package"}});
 
 	RegisterDocumented(
 	    loader,
-	    PragmaFunction::PragmaCall("cityparquet_attach", PragmaAttach,
+	    PragmaFunction::PragmaCall("cityparquet_load", PragmaLoad,
 	                               {LogicalType(LogicalTypeId::VARCHAR), LogicalType(LogicalTypeId::VARCHAR)}),
 	    {{"path", "schema"},
-	     "Attaches a CityParquet package directory to a schema read-only, one view per file over read_parquet, so "
-	     "a query prunes columns and pushes filters into the files, with each file's Parquet footer in "
-	     "__cityparquet.",
-	     "PRAGMA cityparquet_attach('https://example.org/delft', 'delft');",
+	     "Loads a CityParquet package directory into a schema to edit, validate or write, creating it if needed "
+	     "and replacing any same-named relation, one table per file read in full, with each file's Parquet "
+	     "footer in __cityparquet.",
+	     "PRAGMA cityparquet_load('./data/delft', 'delft');",
 	     {"cityparquet", "package"}});
 
 	RegisterDocumented(
 	    loader, PragmaFunction::PragmaCall("cityparquet_init", PragmaInit, {LogicalType(LogicalTypeId::VARCHAR)}),
 	    {{"schema"},
 	     "Registers a schema's CityParquet object and sidecar tables in its __cityparquet bookkeeping table; "
-	     "idempotent, and unlike cityparquet_read it recovers no Parquet footers.",
+	     "idempotent, and unlike cityparquet_load it recovers no Parquet footers.",
 	     "PRAGMA cityparquet_init('delft');",
 	     {"cityparquet", "package"}});
 
