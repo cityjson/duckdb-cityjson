@@ -5,8 +5,7 @@ version = 4
 [[package]]
 name = "citygml-core"
 version = "0.1.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "9937aa50fbaa2d7af20b7728bc54c32694fbbacdd404782a149e931a7920cc0e"
+source = "git+https://github.com/cityjson/cityparquet?rev=cdead2ffca3d1daeee9464ec19a9150bf078696d#cdead2ffca3d1daeee9464ec19a9150bf078696d"
 dependencies = [
  "cjseq",
  "memchr",
@@ -21,13 +20,14 @@ name = "citygml-ffi"
 version = "0.1.0"
 dependencies = [
  "citygml-rs",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]
 name = "citygml-rs"
 version = "0.1.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "6f5803713b021787b210d7d1ebec292afe1597bc721143015ce33cdb7ea1b767"
+source = "git+https://github.com/cityjson/cityparquet?rev=cdead2ffca3d1daeee9464ec19a9150bf078696d#cdead2ffca3d1daeee9464ec19a9150bf078696d"
 dependencies = [
  "citygml-core",
  "citygml2",
@@ -38,8 +38,7 @@ dependencies = [
 [[package]]
 name = "citygml2"
 version = "0.1.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "6ca71816e93600a99872c77d81f3da4eda74e4aaa2533e4e50285e1c17057e86"
+source = "git+https://github.com/cityjson/cityparquet?rev=cdead2ffca3d1daeee9464ec19a9150bf078696d#cdead2ffca3d1daeee9464ec19a9150bf078696d"
 dependencies = [
  "citygml-core",
  "cjseq",
@@ -49,8 +48,7 @@ dependencies = [
 [[package]]
 name = "citygml3"
 version = "0.1.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "0a6ff702ca53d8356cd6ee3dca96cccce49ff6908c9ff0e6f092344dcb05d4f7"
+source = "git+https://github.com/cityjson/cityparquet?rev=cdead2ffca3d1daeee9464ec19a9150bf078696d#cdead2ffca3d1daeee9464ec19a9150bf078696d"
 dependencies = [
  "citygml-core",
  "cjseq",
