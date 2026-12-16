@@ -180,6 +180,19 @@ TO '{TEST_DIR}/lossy_strict.gml' (FORMAT citygml, STRICT true);
 ----
 generic attributes whose value is a boolean
 
+# The refused document is not left behind
+query I
+SELECT count(*) FROM glob('{TEST_DIR}/lossy_strict.gml');
+----
+0
+
+# STRICT alone is STRICT true
+statement error
+COPY (SELECT *, true AS flag FROM read_citygml('test/data/citygml/v2/b1_lod2_cs_w_sem.gml'))
+TO '{TEST_DIR}/lossy_bare.gml' (FORMAT citygml, STRICT);
+----
+(strict)
+
 # A version that is not CityGML's is refused at bind
 statement error
 COPY (SELECT * FROM read_citygml('test/data/citygml/v2/b1_lod2_cs_w_sem.gml'))

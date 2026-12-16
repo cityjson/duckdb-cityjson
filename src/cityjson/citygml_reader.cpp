@@ -51,9 +51,15 @@ void *CityGMLFileAccess::Open(void *ctx, const char *path) {
 			self.error_ = "Failed to open file: " + file_path;
 			return nullptr;
 		}
+		// A file the library went on without (a schema it probed for) is no
+		// longer the error of this call once it opens another.
+		self.error_.clear();
 		return handle.release();
 	} catch (const std::exception &e) {
 		self.error_ = e.what();
+		return nullptr;
+	} catch (...) {
+		self.error_ = "Failed to open file";
 		return nullptr;
 	}
 }
@@ -67,6 +73,9 @@ int64_t CityGMLFileAccess::Read(void *ctx, void *file, uint8_t *buf, size_t len)
 		return got < 0 ? 0 : got;
 	} catch (const std::exception &e) {
 		self.error_ = e.what();
+		return -1;
+	} catch (...) {
+		self.error_ = "Failed to read file";
 		return -1;
 	}
 }

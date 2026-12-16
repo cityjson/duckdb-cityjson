@@ -137,14 +137,26 @@ json WriteCityGML(FileSystem &fs, const std::string &file_path, const CityGMLWri
 	const auto options_text = library_options.dump();
 
 	// A failed write to the file is the file system's error to report, and
-	// Close() has its message; anything else is the library's.
+	// Close() has its message; anything else is the library's. The library's
+	// writer goes first, while the stream it flushes into is open, and the
+	// document it leaves is not one: it is removed.
+	OpenWriter open;
 	auto fail = [&](char *library_error) {
 		auto message = TakeCityGMLString(library_error);
-		output.Close();
+		if (open.writer != nullptr) {
+			citygml_ffi_writer_abort(open.writer);
+			open.writer = nullptr;
+		}
+		try {
+			output.Close();
+		} catch (...) {
+			fs.TryRemoveFile(file_path);
+			throw;
+		}
+		fs.TryRemoveFile(file_path);
 		throw CityJSONError::Conversion(message, file_path);
 	};
 
-	OpenWriter open;
 	bool header_pending = true;
 	CityJSONWriter::EmitCityJSONSeq(metadata, feature_objects, feature_order, appearance_header, appearance_by_feature,
 	                                [&](const std::string &line) {

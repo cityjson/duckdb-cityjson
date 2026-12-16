@@ -660,6 +660,10 @@ unique_ptr<FunctionData> CityJSONCopyToBind(ClientContext &context, CopyFunction
 	for (auto &option : input.info.options) {
 		auto loption = StringUtil::Lower(option.first.GetIdentifierName());
 		if (option.second.empty()) {
+			// A flag named without a value is set.
+			if (loption == "strict" && bind_data->format == CopyFormat::CityGML) {
+				bind_data->citygml_strict = true;
+			}
 			continue;
 		}
 
@@ -2665,6 +2669,8 @@ void CityJSONCopyToFinalize(ClientContext &context, FunctionData &bind_data_p, G
 			    "COPY TO citygml: CityGML " + std::to_string(bind_data.citygml_version) +
 			    ".0 cannot hold everything in the input. Not written as given, by kind and count: " + losses->dump();
 			if (bind_data.citygml_strict) {
+				// The refused document does not stay at the target.
+				fs.TryRemoveFile(output_path);
 				throw InvalidInputException(message + " (strict)");
 			}
 			DUCKDB_LOG_WARNING(context, message);

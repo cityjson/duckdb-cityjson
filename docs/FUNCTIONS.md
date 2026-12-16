@@ -539,7 +539,7 @@ SELECT cityjson_citygml_version(content) FROM read_text('railway_v3.gml');
 | `srs_name` | VARCHAR | The `srsName` of the document's envelope, instead of the one derived from the CRS |
 | `ade_schemas` | STRUCT or MAP | Where the schema of an ADE is, by its namespace: `{'https://www.geospatial.jp/iur/uro/3.2': '../../schemas/iur/uro/3.2/urbanObject.xsd'}`. Written as the document's `xsi:schemaLocation` for that namespace |
 | `ade_xmlns` | STRUCT or MAP | The namespace of an ADE, by the prefix its names carry, where the rows' Extension declarations do not state it |
-| `strict` | BOOLEAN | Fail when the CityGML version cannot hold something as given (default `false`: write, and warn) |
+| `strict` | BOOLEAN | Fail when the CityGML version cannot hold something as given and leave no document (default `false`: write, and warn) |
 | `crs`, `metadata_from`, `metadata_query`, `materials_query`, `textures_query`, `implicit_geometries_query`, `transform_scale`, `transform_translate` | | As for the [other formats](#options) |
 
 Source discovery, appearance and geometry templates work as they do for
