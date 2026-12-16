@@ -386,6 +386,36 @@ columns, never the definitions.
   nothing declared warns too, once per distinct name — the parse carries on with
   the face unmaterialled, since a missing `.mtl` must not cost the geometry.
 
+## CityGML
+
+- **Nothing may throw across the C interface.** The file callbacks the Rust library
+  reads through (`CityGMLFileAccess`) and the sink it writes through catch everything,
+  keep the message, and return a status; the caller of the library function then
+  raises it. An exception that unwound through Rust frames would be undefined
+  behaviour, and under wasm an abort.
+- **A string the library returns is the library's to free.** Every `char *` out of
+  `citygml_ffi_*` goes through `TakeCityGMLString`, which copies it and calls
+  `citygml_ffi_string_free`. A feature's bytes from `citygml_ffi_reader_next` are
+  borrowed instead, and die at the next call on that reader.
+- **`citygml_ffi.h` is written by hand.** It is not generated from the Rust source:
+  a function whose signature changes on one side only links, and then reads garbage.
+  Change both in one commit; `rust/citygml-ffi/src/tests.rs` calls every function with
+  the C types.
+- **A CityGML source has no JSON on disk.** Code that re-reads a source file's text
+  for what the rows do not carry (COPY's appearance definitions) must ask the reader
+  for `ReadCityJSONSeqText()` when the reader is a `CityGMLReader`, not read the path.
+- **Template ids are positions.** The CityGML reader numbers a document's templates
+  in the order its objects use them, so an `implicit_geometry.id` does not survive a
+  round trip as a number. Compare objects with the template resolved.
+- **`version` means CityGML's for `FORMAT citygml`.** The CityJSON version of the
+  lines handed to the library is not an option there.
+- **The default quantisation is taken from the coordinates.** The other formats
+  default to a 1 mm transform; for CityGML that would round degrees to a hundred
+  metres, so `WriteCityGML` picks the step per axis unless a transform was given.
+- **An ADE schema is found relative to the document.** A document written somewhere
+  else does not find a schema its `xsi:schemaLocation` names by a relative path, and
+  its ADE values then read as text; `ade_schemas` states the location to write.
+
 ## FlatCityBuf
 
 `flatcitybuf` is a released vcpkg port resolved from a git registry scoped to that single

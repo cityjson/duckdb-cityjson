@@ -118,6 +118,7 @@ reader directly, because for them the format is not in question.
 | `LocalCityJSONReader` | `.city.json` | whole document into memory |
 | `LocalCityJSONSeqReader` | `.city.jsonl` | incremental, line by line |
 | `FlatCityBufReader` | `.fcb` | random access via range reads |
+| `CityGMLReader` | `.gml`, `.xml` | two passes: the document's shared parts, then feature by feature |
 
 Remote files are not a fourth reader. They go through DuckDB's own FileSystem —
 including `httpfs` for HTTP/S3/GCS — so there is **one** HTTP stack and one
@@ -130,7 +131,20 @@ reader is a forward cursor: its "read the next feature" operation deliberately
 does *not* rewind, because that is the streaming scan's position. The bulk
 operations rewind so they can be asked more than once.
 
-`OBJReader` is the fourth reader and the first for a non-CityJSON source. The
+`CityGMLReader` reads CityGML 2.0 and 3.0 without this extension parsing any XML.
+The `citygml` Rust crates do, behind a C interface (`rust/citygml-ffi`,
+`citygml_ffi.h`) across which a document is CityJSONSeq as text: a header, then one
+CityJSONFeature per call. So the reader is the CityJSONSeq reader over lines that
+come from that library instead of from a file, and everything downstream of a line
+(columns, WKB, appearance, sidecar ids, the streaming scan) is shared. The library
+opens no file itself: it reads through callbacks onto DuckDB's FileSystem, which is
+what keeps the one HTTP stack and what lets it work under DuckDB-Wasm, and it finds
+an ADE's schema through the same callbacks. Writing mirrors it: the CityJSONSeq
+writer's lines go to the library, and the bytes it serialises come back through a
+callback onto the output file. No C++ exception crosses the boundary in either
+direction; a callback records its failure and returns a status.
+
+`OBJReader` is the first reader for a source that is not a 3D city model format. The
 OBJ and MTL grammars are read by this extension's own parser (`obj_parser.cpp`,
 a pure kernel taking text and returning an `ObjDocument`), not by a library:
 every real goes through `strtod` so the doubles are correctly rounded, and the

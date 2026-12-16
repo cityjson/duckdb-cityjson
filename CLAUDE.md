@@ -4,8 +4,10 @@ Workflows and working agreements for the DuckDB CityJSON extension. **What the c
 does lives in `docs/`** — see the map below. Keep it that way: describe behaviour
 there, describe how we work here.
 
-A **C++20 DuckDB extension** (not Rust). C++20 is pinned via `target_compile_features`;
-`std::span` requires it.
+A **C++20 DuckDB extension**. C++20 is pinned via `target_compile_features`;
+`std::span` requires it. One part is Rust: `rust/citygml-ffi`, the C interface over
+the `citygml` crates that reads and writes CityGML, built by cargo inside the CMake
+build and linked as a static library.
 
 ## Where things live
 
@@ -15,6 +17,7 @@ A **C++20 DuckDB extension** (not Rust). C++20 is pinned via `target_compile_fea
 | `src/cityjson/` | Implementation |
 | `src/include/cityjson/` | Headers — the authority on exact types and signatures |
 | `src/external/` | Vendored third-party source. Never formatted, never edited here |
+| `rust/citygml-ffi/` | The Rust library CityGML goes through; `src/include/cityjson/citygml_ffi.h` is its C header, kept in step by hand |
 | `test/sql/` | sqllogictest suites — how behaviour is pinned |
 | `test/data/` | Fixtures |
 | `test/cpp/`, `test/wasm/` | Opt-in harnesses, outside `make test` |
@@ -84,6 +87,15 @@ manifest install run at all. Export `VCPKG_ROOT` and the justfile derives
 `VCPKG_TOOLCHAIN_PATH` from it, matching what CI sets on every job; an explicit
 `VCPKG_TOOLCHAIN_PATH` wins over the derivation. Driving `make release` directly,
 outside the justfile, means setting `VCPKG_TOOLCHAIN_PATH` yourself.
+
+**CityGML needs a Rust toolchain.** `CITYJSON_ENABLE_CITYGML` is on by default:
+CMake fetches Corrosion, which runs cargo on `rust/citygml-ffi` with the committed
+`Cargo.lock`. `EXT_FLAGS=-DCITYJSON_ENABLE_CITYGML=OFF` builds without it and without
+the CityGML functions. The crate has its own tests (`cargo test` in
+`rust/citygml-ffi`), which drive the interface the way the extension does; a change
+to an exported function changes `citygml_ffi.h` in the same commit.
+`cargo run --example expected -- <files.gml>` rewrites the `.city.jsonl` beside each
+CityGML fixture, which is what `citygml_read.test` compares against.
 
 **`just rebuild` is not optional.** `make test` runs `build/release/test/unittest`
 but does **not** rebuild it, and the runner links no extension: `require cityjson`
