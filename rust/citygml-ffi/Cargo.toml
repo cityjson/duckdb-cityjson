@@ -1,0 +1,19 @@
+[package]
+name = "citygml-ffi"
+description = "The C interface the cityjson DuckDB extension reads and writes CityGML through"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+publish = false
+
+[lib]
+name = "citygml_ffi"
+crate-type = ["staticlib", "rlib"]
+
+[dependencies]
+citygml = { package = "citygml-rs", version = "=0.1.0" }
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 4

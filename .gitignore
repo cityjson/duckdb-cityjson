@@ -22,3 +22,5 @@ Note.md
 # scratch HOME the harness points DuckDB-Wasm's extension cache at.
 test/wasm/node_modules/
 test/wasm/.cache-home/
+# cargo's own output when the Rust crate is built outside CMake
+/rust/*/target/

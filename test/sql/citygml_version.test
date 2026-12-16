@@ -1,0 +1,25 @@
+# name: test/sql/citygml_version.test
+# description: cityjson_citygml_version tells CityGML 2.0 from 3.0 from anything else
+# group: [sql]
+
+require cityjson
+
+query T
+SELECT cityjson_citygml_version('<?xml version="1.0"?><CityModel xmlns="http://www.opengis.net/citygml/2.0"><cityObjectMember/></CityModel>');
+----
+2.0
+
+query T
+SELECT cityjson_citygml_version('<core:CityModel xmlns:core="http://www.opengis.net/citygml/3.0"><core:cityObjectMember/></core:CityModel>');
+----
+3.0
+
+query T
+SELECT cityjson_citygml_version('{"type":"CityJSON","version":"2.0"}');
+----
+NULL
+
+query T
+SELECT cityjson_citygml_version(NULL);
+----
+NULL

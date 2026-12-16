@@ -19,6 +19,8 @@ jobs:
       duckdb_version: v2.0.0
       ci_tools_version: v2.0-cyanoptera
       extension_name: cityjson
+      # CityGML is read and written by a Rust library (rust/citygml-ffi).
+      extra_toolchains: rust
 
   code-quality-check:
     name: Code Quality Check
