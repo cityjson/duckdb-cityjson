@@ -59,16 +59,21 @@ std::string CityGMLClassForCityJSONType(const std::string &cityjson_type);
 //! remapped classes; mirrors cityparquet-rs decode.rs.
 std::string CityJSONTypeForCityGMLClass(const std::string &citygml_class);
 
-//! Object tables actually present in `schema`, sorted. Throws BinderException when the
+//! What a caller does with a package's relations. A file cityparquet_read left as a
+//! view can be selected from (READ) but not changed (EDIT).
+enum class PackageAccess { READ, EDIT };
+
+//! Object tables actually present in `schema`, sorted; with READ, views count too. Throws BinderException when the
 //! schema contains none — that is not a CityParquet package.
 //! `allow_none` returns an empty list for a schema that holds none yet -- a package being
 //! started -- instead of refusing it.
 std::vector<std::string> ObjectTablesInSchema(ClientContext &context, const std::string &schema,
-                                              bool allow_none = false);
+                                              bool allow_none = false, PackageAccess access = PackageAccess::EDIT);
 
 //! Sidecar tables actually present in `schema`, sorted. May legitimately be empty: a
 //! source with no appearance produces no sidecars.
-std::vector<std::string> SidecarTablesInSchema(ClientContext &context, const std::string &schema);
+std::vector<std::string> SidecarTablesInSchema(ClientContext &context, const std::string &schema,
+                                               PackageAccess access = PackageAccess::EDIT);
 
 //! Quoted "schema"."table", safe to concatenate into generated SQL.
 std::string QualifiedName(const std::string &schema, const std::string &table);

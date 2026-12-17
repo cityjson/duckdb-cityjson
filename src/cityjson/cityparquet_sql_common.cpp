@@ -3,6 +3,7 @@
 #include "cityjson/cityparquet_package.hpp"
 #include "duckdb/catalog/catalog.hpp"
 #include "duckdb/catalog/catalog_entry/table_catalog_entry.hpp"
+#include "duckdb/catalog/catalog_entry/view_catalog_entry.hpp"
 #include "duckdb/common/exception.hpp"
 #include "duckdb/common/string_util.hpp"
 #include "duckdb/logging/logger.hpp"
@@ -49,7 +50,22 @@ CatalogEntry &LookupTable(ClientContext &context, const std::string &schema, con
 
 std::vector<ColumnInfo> TableColumns(ClientContext &context, const std::string &schema, const std::string &table) {
 	std::vector<ColumnInfo> columns;
-	for (auto &column : LookupTable(context, schema, table).Cast<TableCatalogEntry>().GetColumns().Logical()) {
+	auto &entry = LookupTable(context, schema, table);
+	if (entry.type == CatalogType::VIEW_ENTRY) {
+		// A package file cityparquet_read left as a view over read_parquet. A view's
+		// columns are known once it is bound, which a stored view is not until first use.
+		auto &view = entry.Cast<ViewCatalogEntry>();
+		view.BindView(context);
+		const auto bound = view.GetColumnInfo();
+		if (!bound) {
+			throw BinderException("cityparquet: cannot resolve the columns of view '%s.%s'", schema, table);
+		}
+		for (idx_t i = 0; i < bound->names.size(); i++) {
+			columns.push_back({bound->names[i].GetIdentifierName(), bound->types[i]});
+		}
+		return columns;
+	}
+	for (auto &column : entry.Cast<TableCatalogEntry>().GetColumns().Logical()) {
 		columns.push_back({column.Name().GetIdentifierName(), column.Type()});
 	}
 	return columns;
