@@ -632,7 +632,7 @@ std::string BuildInsertSQL(ClientContext &context, const std::string &schema, co
 	// ---- Phase 3: schema evolution, before any INSERT -----------------------
 	PendingTables pending;
 	// Per destination table, the geometry columns it holds as DuckDB-native GEOMETRY
-	// (a GeoParquet-declared column comes back that way from cityparquet_read) where the
+	// (a GeoParquet-declared column comes back that way from cityparquet_load) where the
 	// staged source carries WKB BLOB. The column keeps the package's type; the routed
 	// INSERT converts the staged WKB into it.
 	std::map<std::string, std::vector<std::string>> geometry_from_wkb;

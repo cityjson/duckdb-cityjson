@@ -20,7 +20,7 @@ require parquet
 # --- delft -----------------------------------------------------------------------------
 
 statement ok
-PRAGMA cityparquet_read('test/data/cityparquet_rs_delft', 'd');
+PRAGMA cityparquet_load('test/data/cityparquet_rs_delft', 'd');
 
 statement ok
 CREATE TABLE d_types AS SELECT column_name, data_type FROM duckdb_columns()
@@ -73,7 +73,7 @@ WHERE s.bbox <> o.bbox;
 # Not vacuous: re-deriving `bbox` from the geometry, as cityparquet_reconcile does,
 # changes the box of every one of the ten Buildings.
 statement ok
-PRAGMA cityparquet_read('test/data/cityparquet_rs_delft', 'd2');
+PRAGMA cityparquet_load('test/data/cityparquet_rs_delft', 'd2');
 
 statement ok
 CREATE TABLE d2_before AS SELECT id, bbox FROM d2.building;
@@ -103,7 +103,7 @@ SELECT COUNT(*) FROM read_parquet('{TEST_DIR}/delft_appended/building.parquet');
 # --- railway -----------------------------------------------------------------------------
 
 statement ok
-PRAGMA cityparquet_read('test/data/cityparquet_rs_minimal', 'r');
+PRAGMA cityparquet_load('test/data/cityparquet_rs_minimal', 'r');
 
 # Every material reference of the package, resolved to the material it names, before
 # the append -- the package's own objects must resolve the same way after it.
@@ -239,7 +239,7 @@ SELECT COUNT(*) FROM read_parquet('{TEST_DIR}/railway_appended/vegetation.parque
 # the wider type is left alone. Here the package's columns are retyped first, as an
 # earlier source might have typed them; the incoming data is delft_append's own.
 statement ok
-PRAGMA cityparquet_read('test/data/cityparquet_rs_delft', 'w');
+PRAGMA cityparquet_load('test/data/cityparquet_rs_delft', 'w');
 
 statement ok
 ALTER TABLE w.building ALTER COLUMN b3_h_dak_max SET DATA TYPE BIGINT USING round(b3_h_dak_max)::BIGINT;
@@ -287,7 +287,7 @@ SET enable_logging = false;
 # of a LIST is not JSON, so the lattice's JSON fallback for structured values cannot be
 # written without the json extension, and anything else would corrupt the column.
 statement ok
-PRAGMA cityparquet_read('test/data/cityparquet_rs_delft', 'n');
+PRAGMA cityparquet_load('test/data/cityparquet_rs_delft', 'n');
 
 statement ok
 ALTER TABLE n.building ALTER COLUMN b3_bouwlagen SET DATA TYPE BIGINT[] USING [b3_bouwlagen];

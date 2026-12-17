@@ -18,7 +18,7 @@ statement ok
 CREATE SCHEMA pkg;
 
 statement ok
-PRAGMA cityparquet_read('test/data/cityparquet_rs_minimal', 'pkg');
+PRAGMA cityparquet_load('test/data/cityparquet_rs_minimal', 'pkg');
 
 statement ok
 SELECT * FROM cityparquet_write('pkg', '{TEST_DIR}/attrs_out');

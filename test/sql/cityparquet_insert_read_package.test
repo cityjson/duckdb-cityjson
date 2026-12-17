@@ -1,8 +1,8 @@
 # name: test/sql/cityparquet_insert_read_package.test
-# description: insert_cityjsonseq into a package loaded by cityparquet_read keeps the package's column types
+# description: insert_cityjsonseq into a package loaded by cityparquet_load keeps the package's column types
 # group: [sql]
 
-# A package written to disk and loaded back with cityparquet_read is not shaped like
+# A package written to disk and loaded back with cityparquet_load is not shaped like
 # one built from a CityJSON read: the GeoParquet-declared LoD 0 column comes back as
 # DuckDB-native GEOMETRY, while a freshly staged CityJSON source carries every
 # geometry column as WKB BLOB. Appending has to keep the package's GEOMETRY column
@@ -29,7 +29,7 @@ statement ok
 SELECT * FROM cityparquet_write('src', '{TEST_DIR}/read_pkg', crs => 'EPSG:7415');
 
 statement ok
-PRAGMA cityparquet_read('{TEST_DIR}/read_pkg', 'pkg');
+PRAGMA cityparquet_load('{TEST_DIR}/read_pkg', 'pkg');
 
 # The precondition: the loaded package really does hold a GEOMETRY column (carrying
 # the package CRS as its type parameter). Its exact type is kept for the comparison

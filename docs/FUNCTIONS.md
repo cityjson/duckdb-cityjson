@@ -938,25 +938,57 @@ object table because `__cityparquet` registers it as one.
 `__cityparquet` holds one row per package file (`table_name`, `file_name`,
 `role`, `city`), where `city` is the file's recovered Parquet footer.
 
-### Two ways to load a package — and why it matters
+### Loading a package — and why it matters
 
-**Use `cityparquet_read` for an existing package directory.** It loads every file
-*and* recovers each one's Parquet footer:
+Two pragmas turn a package directory into a schema. They take the same
+arguments, find the same files and recover each file's Parquet footer into
+`__cityparquet`; they differ in what a file becomes.
+
+**Use `cityparquet_read` to query a package.** Each file becomes a **view** over
+`read_parquet`, so nothing is read until a query runs, and a query reads only the
+columns it projects and the row groups its filters keep. A remote package costs
+the bytes the query needs:
 
 ```sql
-PRAGMA cityparquet_read('./data/delft', 'delft');
+PRAGMA cityparquet_read('https://cityparquet.open3d.city/data/3dbag', 'bag');
 ```
 
 ```sql
-SELECT table_name, role, city IS NOT NULL AS has_footer FROM delft.__cityparquet;
+SELECT table_name, role, city IS NOT NULL AS has_footer FROM bag.__cityparquet;
 -- building | object | true
 ```
 
-Besides the files the specification names for modules and sidecars, it loads an
+```sql
+SELECT id, object_type FROM bag.building
+WHERE bbox.xmin > 85000 AND bbox.xmax < 85500 AND bbox.ymin > 446000 AND bbox.ymax < 446500;
+```
+
+The schema is read-only. The functions that add to, change, validate or write a
+package (`insert_cityjson`, `cityparquet_merge`, `cityparquet_validate`,
+`cityparquet_write` and the mutation pragmas) work on tables, and refuse a schema
+of views by naming `cityparquet_load`. A view reads its file again on every query;
+for many queries over a small package, tables are faster.
+
+**Use `cityparquet_load` to edit, validate or write a package.** Each file is read
+in full into a **table**:
+
+```sql
+PRAGMA cityparquet_load('./data/delft', 'delft');
+```
+
+Either pragma replaces what the other left under the same schema and file name.
+
+Besides the files the specification names for modules and sidecars, a loader adopts an
 extension's object table: a file whose `city` footer declares an extension whose
 namespace is the file's name (`noise.parquet`, the extension's own file) or
 prefixes it (`energy_building_physics.parquet`, an extension module). Any other
 Parquet file in the directory is left alone.
+
+The directory may be remote. An object store httpfs can list, such as `s3://`,
+is listed like a local directory. Plain `http://` and `https://` have no listing,
+so there the files are the Parquet assets of the package's `metadata.json` that
+sit beside it; a package whose `metadata.json` is missing or names none is probed
+for each file the specification names, which finds no extension's object table.
 
 An attribute whose name collides with a reserved column is stored escaped, as
 `_ID` for `ID` (below), and is loaded under that name; `COPY` restores the source
@@ -991,7 +1023,7 @@ right call when you are **building** a package from scratch (as when the source
 is a CityJSON read rather than an existing package). What it cannot do is invent
 a footer that was thrown away. The consequences are concrete:
 
-| | `cityparquet_read` | `read_parquet` + `cityparquet_init` |
+| | `cityparquet_load` | `read_parquet` + `cityparquet_init` |
 | --- | --- | --- |
 | Rows | ✅ | ✅ |
 | `city` / `geo` footers | ✅ recovered | ❌ lost |
@@ -1001,7 +1033,7 @@ a footer that was thrown away. The consequences are concrete:
 
 So the plain load does not fail — it quietly drops to "CRS unknown", and the next
 write says so out loud rather than guessing. Pass `crs =>` to `cityparquet_write`
-to state it again, or use `cityparquet_read` and keep it throughout.
+to state it again, or use `cityparquet_load` and keep it throughout.
 
 `cityparquet_init` is idempotent; re-run it after adding a table.
 
@@ -1062,7 +1094,7 @@ Worth knowing:
   entire insert.
 - **The package's column types win.** A geometry column the destination holds as
   DuckDB `GEOMETRY` (the GeoParquet-declared LoD0 column of a package loaded with
-  `cityparquet_read`) stays `GEOMETRY`; the incoming WKB is converted into it, and a
+  `cityparquet_load`) stays `GEOMETRY`; the incoming WKB is converted into it, and a
   `JSON` column takes the incoming JSON text as it is. A column whose shape is nested
   — a reserved struct, or a list-valued attribute — and disagrees with the incoming
   one refuses the insert rather than being rewritten as text: DuckDB's text form of
@@ -1139,7 +1171,7 @@ SELECT id, object_type, feature_id FROM noise.noise;
 
 The table is an object table like any other: registered in `__cityparquet`,
 written as `noise.parquet` with the same footer, validated and exported with the
-rest, and loaded back by `cityparquet_read`.
+rest, and found again by `cityparquet_read` and `cityparquet_load`.
 
 The package declares each namespace once, in every object table's
 `city.extensions` footer — recorded in `__cityparquet` by the insert and written
@@ -1339,7 +1371,7 @@ SELECT cityparquet_hilbert(0.75, 0.25, 0, 0, 1, 1);
 …and load a package directory back into a fresh schema:
 
 ```sql
-PRAGMA cityparquet_read('out/', 'loaded');
+PRAGMA cityparquet_load('out/', 'loaded');
 ```
 
 ```sql
@@ -1350,7 +1382,7 @@ SELECT COUNT(*) FROM loaded.building;
 -- 2231
 ```
 
-`cityparquet_read` loads each package file into a table and recovers the Parquet
+`cityparquet_load` loads each package file into a table and recovers the Parquet
 footer into `__cityparquet` — the one thing a hand-rolled `read_parquet` load
 throws away. `cityparquet_write` regenerates each file's `city` and `geo` footers
 from the data and writes a `metadata.json` STAC Item.
@@ -1446,7 +1478,7 @@ SELECT insert_cityjson_sql('delft', 'tile.city.json');
 ```
 
 There is no `insert_cityjsonseq_sql` or `insert_flatcitybuf_sql`, and no
-`cityparquet_read_sql` — inspect those by running them in a transaction you roll
+`cityparquet_read_sql` or `cityparquet_load_sql` — inspect those by running them in a transaction you roll
 back instead.
 
 ---
