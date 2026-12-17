@@ -224,8 +224,16 @@ bookkeeping table recovered from the Parquet footers. For the module tables and
 sidecars naming is the entire binding. An extension's own table (`noise`, for a
 class that specialises no CityGML class) has a name no fixed list holds, so it is
 an object table because the bookkeeping table registers it as one — which
-`cityparquet_read` does for a file whose footer declares the namespace that names
+a loader does for a file whose footer declares the namespace that names
 it, and the insert pragmas do when they create it.
+
+Two loaders build that schema. `cityparquet_read` makes each file a **view over
+`read_parquet`**, for querying a package where it lies: DuckDB inlines a view, so
+projection and filters reach the Parquet scan and a remote package costs the bytes
+a query needs. `cityparquet_load` materialises each file as a table, which is what
+every editing, validating and writing function works on; they refuse a schema of
+views. Both find the files the same way — a glob, or `metadata.json`'s assets
+where a location cannot be listed.
 
 **The central design decision: these functions generate SQL rather than execute
 it.** They are DuckDB pragmas whose return value is SQL text, which DuckDB then

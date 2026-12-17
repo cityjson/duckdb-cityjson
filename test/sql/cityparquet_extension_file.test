@@ -97,7 +97,7 @@ true
 # --- read: a package's extension file is one of its object tables -------------
 
 statement ok
-PRAGMA cityparquet_read('test/data/cityparquet_rs_noise', 'r')
+PRAGMA cityparquet_load('test/data/cityparquet_rs_noise', 'r')
 
 query TTT
 SELECT table_name, file_name, role FROM r.__cityparquet ORDER BY 1
@@ -151,7 +151,7 @@ statement ok
 COPY (SELECT 'x' AS id) TO '{TEST_DIR}/noise_pkg/energy.parquet' (FORMAT parquet)
 
 statement ok
-PRAGMA cityparquet_read('{TEST_DIR}/noise_pkg', 's')
+PRAGMA cityparquet_load('{TEST_DIR}/noise_pkg', 's')
 
 query T
 SELECT table_name FROM s.__cityparquet ORDER BY 1

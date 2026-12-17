@@ -17,6 +17,7 @@
 #include "duckdb/function/scalar_function.hpp"
 #include "duckdb/main/connection.hpp"
 #include "duckdb/main/database.hpp"
+#include "duckdb/main/extension_helper.hpp"
 #include "duckdb/common/sql_identifier.hpp"
 
 #include <algorithm>
@@ -128,15 +129,30 @@ std::string Literal(const std::string &text) {
 
 namespace {
 
-//! Lower-cased names of the tables that exist in `schema`.
+//! Lower-cased names of the tables that exist in `schema`. Refuses a schema that holds
+//! a package file as a view, which is how cityparquet_read leaves it: everything that
+//! asks for a package's tables edits, validates or writes them, and a view over a
+//! Parquet file is none of those things' subject.
 std::set<std::string> TablesInSchema(ClientContext &context, const std::string &schema) {
 	std::set<std::string> present;
+	std::string lazy;
 	auto &schema_entry = Catalog::GetSchema(context, Identifier::InvalidCatalog(), Identifier(schema));
 	schema_entry.Scan(context, CatalogType::TABLE_ENTRY, [&](CatalogEntry &entry) {
+		const auto name = StringUtil::Lower(entry.name.GetIdentifierName());
 		if (entry.type == CatalogType::TABLE_ENTRY) {
-			present.insert(StringUtil::Lower(entry.name.GetIdentifierName()));
+			present.insert(name);
+		} else if (entry.type == CatalogType::VIEW_ENTRY && lazy.empty() &&
+		           (std::find(ModuleTableNames().begin(), ModuleTableNames().end(), name) != ModuleTableNames().end() ||
+		            std::find(SidecarTableNames().begin(), SidecarTableNames().end(), name) !=
+		                SidecarTableNames().end())) {
+			lazy = name;
 		}
 	});
+	if (!lazy.empty()) {
+		throw BinderException("cityparquet: '%s.%s' is a view, as cityparquet_read leaves a package's files; load the "
+		                      "package with cityparquet_load to edit, validate or write it",
+		                      schema, lazy);
+	}
 	return present;
 }
 
@@ -373,7 +389,11 @@ void CityFieldFunction(DataChunk &args, ExpressionState &state, Vector &result) 
 }
 
 std::string PragmaRead(ClientContext &context, const FunctionParameters &parameters) {
-	return BuildReadSQL(context, parameters.values[0].ToString(), parameters.values[1].ToString());
+	return BuildReadSQL(context, parameters.values[0].ToString(), parameters.values[1].ToString(), PackageLoad::VIEWS);
+}
+
+std::string PragmaLoad(ClientContext &context, const FunctionParameters &parameters) {
+	return BuildReadSQL(context, parameters.values[0].ToString(), parameters.values[1].ToString(), PackageLoad::TABLES);
 }
 
 std::string PragmaInit(ClientContext &context, const FunctionParameters &parameters) {
@@ -393,10 +413,10 @@ namespace {
 
 //! A Parquet file's top-level column names as the file spells them, in order: the
 //! root's children in parquet_schema's depth-first listing, each nested subtree skipped.
-std::vector<std::string> FileColumnNames(Connection &connection, const std::string &path) {
+std::vector<std::string> FileColumnNames(Connection &connection, const std::string &path, const std::string &function) {
 	auto result = connection.Query("SELECT name, COALESCE(num_children, 0) FROM parquet_schema(" + Literal(path) + ")");
 	if (result->HasError()) {
-		throw IOException("cityparquet_read: cannot read the schema of '%s': %s", path, result->GetError());
+		throw IOException("%s: cannot read the schema of '%s': %s", function, path, result->GetError());
 	}
 	std::vector<std::pair<std::string, int64_t>> rows;
 	for (auto &row : result->Collection().GetRows()) {
@@ -431,15 +451,15 @@ std::vector<std::string> FileColumnNames(Connection &connection, const std::stri
 //! escaped (`_ID`, spec 02-object-table-schema.mdx, "Column naming and reservation
 //! rules"), and DuckDB, whose column names are case-insensitive, could only hold it
 //! renamed, so it would be written back under a name the source never had.
-void RefuseCollidingColumns(Connection &connection, const std::string &path) {
-	for (const auto &name : FileColumnNames(connection, path)) {
+void RefuseCollidingColumns(Connection &connection, const std::string &path, const std::string &function) {
+	for (const auto &name : FileColumnNames(connection, path, function)) {
 		const auto lowered = StringUtil::Lower(name);
 		if (name != lowered && IsReservedColumnName(name)) {
 			throw InvalidInputException(
-			    "cityparquet_read: '%s' is not a valid CityParquet object table: the column '%s' collides with the "
+			    "%s: '%s' is not a valid CityParquet object table: the column '%s' collides with the "
 			    "reserved column '%s' (names compare case-insensitively); a writer stores a colliding attribute as "
 			    "'_%s' (spec 02-object-table-schema.mdx, \"Column naming and reservation rules\")",
-			    path, name, lowered, name);
+			    function, path, name, lowered, name);
 		}
 	}
 }
@@ -478,9 +498,118 @@ bool IsExtensionObjectFile(Connection &connection, const std::string &path, cons
 	return false;
 }
 
+//! True for a location whose files cannot be listed: plain HTTP(S) has no directory
+//! listing, and httpfs refuses a glob there. An object store such as s3 lists.
+bool IsUnlistable(const std::string &directory) {
+	const auto lowered = StringUtil::Lower(directory);
+	return StringUtil::StartsWith(lowered, "http://") || StringUtil::StartsWith(lowered, "https://");
+}
+
+std::vector<std::string> GlobbedPackageFiles(FileSystem &fs, const std::string &directory) {
+	std::vector<std::string> paths;
+	for (const auto &info : fs.Glob(fs.JoinPath(directory, "*.parquet"))) {
+		paths.push_back(info.path);
+	}
+	return paths;
+}
+
+//! The Parquet files `metadata.json` names as assets of the package at `directory`:
+//! the STAC Item's `assets` map is the package's file inventory (05-metadata.mdx,
+//! "metadata.json -- STAC Item"). Only an asset in the package directory itself counts
+//! -- an href relative to the Item with no further directory, or the same file spelled
+//! as an absolute URL. Empty when the Item is absent, unreadable or names none.
+std::vector<std::string> AssetPackageFiles(ClientContext &context, FileSystem &fs, const std::string &directory) {
+	std::vector<std::string> paths;
+	json item;
+	try {
+		item = json_utils::ParseJson(json_utils::ReadFileContent(context, fs.JoinPath(directory, "metadata.json")));
+	} catch (const std::exception &) {
+		return paths;
+	}
+	if (!item.is_object()) {
+		return paths;
+	}
+	const auto assets = item.find("assets");
+	if (assets == item.end() || !assets->is_object()) {
+		return paths;
+	}
+	const auto prefix = directory + "/";
+	for (const auto &asset : assets->items()) {
+		if (!asset.value().is_object()) {
+			continue;
+		}
+		const auto href = asset.value().find("href");
+		if (href == asset.value().end() || !href->is_string()) {
+			continue;
+		}
+		auto name = href->get<std::string>();
+		if (StringUtil::StartsWith(name, prefix)) {
+			name = name.substr(prefix.size());
+		} else if (StringUtil::StartsWith(name, "./")) {
+			name = name.substr(2);
+		}
+		if (!StringUtil::EndsWith(name, ".parquet") || name.find_first_of("/\\:?#") != std::string::npos) {
+			continue;
+		}
+		paths.push_back(fs.JoinPath(directory, name));
+	}
+	return paths;
+}
+
+//! A package's Parquet files at a location that cannot be listed. `metadata.json`'s
+//! assets name them, an extension's object table included. A package whose Item
+//! declares no Parquet asset (the inventory is a SHOULD) is probed for each file the
+//! specification names instead, which cannot find an extension's object table.
+std::vector<std::string> UnlistablePackageFiles(ClientContext &context, const std::string &directory,
+                                                const std::set<std::string> &known) {
+	ExtensionHelper::AutoLoadExtension(context, "httpfs");
+	auto &fs = FileSystem::GetFileSystem(context);
+	auto paths = AssetPackageFiles(context, fs, directory);
+	if (!paths.empty()) {
+		return paths;
+	}
+	for (const auto &table : known) {
+		const auto path = fs.JoinPath(directory, table + ".parquet");
+		bool exists = false;
+		try {
+			exists = fs.FileExists(path);
+		} catch (const std::exception &) {
+			exists = false;
+		}
+		if (exists) {
+			paths.push_back(path);
+		}
+	}
+	return paths;
+}
+
+//! The statement that clears `schema.table` for a relation of the other kind: DuckDB
+//! refuses CREATE OR REPLACE across a table and a view, and DROP ... IF EXISTS of the
+//! wrong kind. Empty when the name is free or already holds the wanted kind.
+std::string DropOtherKindSQL(ClientContext &context, const std::string &schema, const std::string &table,
+                             PackageLoad load) {
+	const auto entry =
+	    Catalog::GetEntry(context,
+	                      EntryLookupInfo(CatalogType::TABLE_ENTRY,
+	                                      ::duckdb::QualifiedName(Identifier(), Identifier(schema), Identifier(table))),
+	                      OnEntryNotFound::RETURN_NULL);
+	if (!entry) {
+		return "";
+	}
+	if (load == PackageLoad::VIEWS && entry->type == CatalogType::TABLE_ENTRY) {
+		return "DROP TABLE " + QualifiedName(schema, table) + ";\n";
+	}
+	if (load == PackageLoad::TABLES && entry->type == CatalogType::VIEW_ENTRY) {
+		return "DROP VIEW " + QualifiedName(schema, table) + ";\n";
+	}
+	return "";
+}
+
 } // namespace
 
-std::string BuildReadSQL(ClientContext &context, const std::string &directory_arg, const std::string &schema) {
+std::string BuildReadSQL(ClientContext &context, const std::string &directory_arg, const std::string &schema,
+                         PackageLoad load) {
+	const std::string function = load == PackageLoad::VIEWS ? "cityparquet_read" : "cityparquet_load";
 	auto &fs = FileSystem::GetFileSystem(context);
 	// `pkg/` and `pkg` name the same package; without this, the file paths below
 	// would carry a doubled separator.
@@ -492,8 +621,9 @@ std::string BuildReadSQL(ClientContext &context, const std::string &directory_ar
 	// The file list comes from a glob at plan time -- no SQL, no data read. A glob,
 	// not a directory listing: under DuckDB-Wasm a package is a set of files
 	// registered by name, with no directory entry to list or test for, and the glob
-	// is what finds them. Only files this specification names are adopted; anything
-	// else is left alone rather than guessed at.
+	// is what finds them. Plain HTTP(S) cannot be globbed either, so there the list
+	// comes from metadata.json's assets. Only files this specification names are
+	// adopted; anything else is left alone rather than guessed at.
 	std::set<std::string> known;
 	for (const auto &name : ModuleTableNames()) {
 		known.insert(name);
@@ -503,10 +633,13 @@ std::string BuildReadSQL(ClientContext &context, const std::string &directory_ar
 	}
 
 	Connection connection(DatabaseInstance::GetDatabase(context));
+	const bool unlistable = IsUnlistable(directory);
+	const auto paths =
+	    unlistable ? UnlistablePackageFiles(context, directory, known) : GlobbedPackageFiles(fs, directory);
 	std::vector<std::string> found;
 	std::set<std::string> extension_tables;
-	for (const auto &info : fs.Glob(fs.JoinPath(directory, "*.parquet"))) {
-		const auto name = fs.ExtractName(info.path);
+	for (const auto &path : paths) {
+		const auto name = fs.ExtractName(path);
 		const auto suffix = std::string(".parquet");
 		if (name.size() <= suffix.size() || name.compare(name.size() - suffix.size(), suffix.size(), suffix) != 0) {
 			continue;
@@ -517,16 +650,21 @@ std::string BuildReadSQL(ClientContext &context, const std::string &directory_ar
 		}
 		if (known.count(table) > 0) {
 			found.push_back(table);
-		} else if (IsExtensionObjectFile(connection, info.path, table)) {
+		} else if (IsExtensionObjectFile(connection, path, table)) {
 			found.push_back(table);
 			extension_tables.insert(table);
 		}
 	}
 	if (found.empty()) {
-		if (!fs.DirectoryExists(directory)) {
-			throw BinderException("cityparquet_read: no such directory '%s'", directory_arg);
+		if (unlistable) {
+			throw BinderException("%s: '%s' has no metadata.json naming a CityParquet object table or sidecar "
+			                      "among its assets, and none of the files the specification names",
+			                      function, directory_arg);
 		}
-		throw BinderException("cityparquet_read: '%s' contains no CityParquet object table or sidecar", directory_arg);
+		if (!fs.DirectoryExists(directory)) {
+			throw BinderException("%s: no such directory '%s'", function, directory_arg);
+		}
+		throw BinderException("%s: '%s' contains no CityParquet object table or sidecar", function, directory_arg);
 	}
 	std::sort(found.begin(), found.end());
 
@@ -542,10 +680,13 @@ std::string BuildReadSQL(ClientContext &context, const std::string &directory_ar
 		    std::find(ModuleTableNames().begin(), ModuleTableNames().end(), table) != ModuleTableNames().end() ||
 		    extension_tables.count(table) > 0;
 		if (is_object) {
-			RefuseCollidingColumns(connection, path);
+			RefuseCollidingColumns(connection, path, function);
 		}
-		sql += "CREATE OR REPLACE TABLE " + QualifiedName(schema, table) + " AS SELECT * FROM read_parquet(" +
-		       Literal(path) + ");\n";
+		// A view is the file itself to the planner: a query against it prunes columns and
+		// pushes its filters into the Parquet scan, where a table is read in full here.
+		sql += DropOtherKindSQL(context, schema, table, load);
+		sql += std::string("CREATE OR REPLACE ") + (load == PackageLoad::VIEWS ? "VIEW " : "TABLE ") +
+		       QualifiedName(schema, table) + " AS SELECT * FROM read_parquet(" + Literal(path) + ");\n";
 		// decode(), not a cast: parquet_kv_metadata returns BLOB, and casting it to
 		// VARCHAR escapes bytes so the JSON no longer parses.
 		sql += "INSERT INTO " + bookkeeping + " (table_name, file_name, role, city) SELECT " + Literal(table) + ", " +
@@ -561,16 +702,28 @@ void RegisterCityParquetPackageFunctions(ExtensionLoader &loader) {
 	    PragmaFunction::PragmaCall("cityparquet_read", PragmaRead,
 	                               {LogicalType(LogicalTypeId::VARCHAR), LogicalType(LogicalTypeId::VARCHAR)}),
 	    {{"path", "schema"},
-	     "Loads a CityParquet package directory into a schema, creating it if needed and replacing any "
-	     "same-named table, one table per file, with each file's Parquet footer in __cityparquet.",
-	     "PRAGMA cityparquet_read('./data/delft', 'delft');",
+	     "Opens a CityParquet package directory, local or remote, as a read-only schema: one view per file over "
+	     "read_parquet, so a query prunes columns and pushes filters into the files, with each file's Parquet "
+	     "footer in __cityparquet.",
+	     "PRAGMA cityparquet_read('https://example.org/delft', 'delft');",
+	     {"cityparquet", "package"}});
+
+	RegisterDocumented(
+	    loader,
+	    PragmaFunction::PragmaCall("cityparquet_load", PragmaLoad,
+	                               {LogicalType(LogicalTypeId::VARCHAR), LogicalType(LogicalTypeId::VARCHAR)}),
+	    {{"path", "schema"},
+	     "Loads a CityParquet package directory into a schema to edit, validate or write, creating it if needed "
+	     "and replacing any same-named relation, one table per file read in full, with each file's Parquet "
+	     "footer in __cityparquet.",
+	     "PRAGMA cityparquet_load('./data/delft', 'delft');",
 	     {"cityparquet", "package"}});
 
 	RegisterDocumented(
 	    loader, PragmaFunction::PragmaCall("cityparquet_init", PragmaInit, {LogicalType(LogicalTypeId::VARCHAR)}),
 	    {{"schema"},
 	     "Registers a schema's CityParquet object and sidecar tables in its __cityparquet bookkeeping table; "
-	     "idempotent, and unlike cityparquet_read it recovers no Parquet footers.",
+	     "idempotent, and unlike cityparquet_load it recovers no Parquet footers.",
 	     "PRAGMA cityparquet_init('delft');",
 	     {"cityparquet", "package"}});
 

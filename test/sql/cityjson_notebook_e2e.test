@@ -313,13 +313,13 @@ FROM meta;
 ----
 true	true	true	true
 
-# Cell 19 -- cityparquet_read builds the schema back from the directory. Rows and
+# Cell 19 -- cityparquet_load builds the schema back from the directory. Rows and
 # columns must survive the round trip; that is the whole point of writing it out.
 statement ok
 CREATE SCHEMA delft;
 
 statement ok
-PRAGMA cityparquet_read('{TEST_DIR}/pkg_out', 'delft');
+PRAGMA cityparquet_load('{TEST_DIR}/pkg_out', 'delft');
 
 query II
 SELECT (SELECT count(*) FROM delft.building) = (SELECT rows FROM nb_written),
@@ -448,7 +448,7 @@ SELECT count(*) FROM (
 
 # Cell 27 -- an append into a package cityparquet-rs wrote keeps the package's own boxes.
 statement ok
-PRAGMA cityparquet_read('test/data/cityparquet_rs_delft', 'rsd');
+PRAGMA cityparquet_load('test/data/cityparquet_rs_delft', 'rsd');
 
 statement ok
 PRAGMA insert_cityjsonseq('rsd', 'test/data/delft_append.city.jsonl');

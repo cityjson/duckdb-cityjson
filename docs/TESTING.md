@@ -265,7 +265,7 @@ FROM meta;
 
 ```sql
 CREATE SCHEMA delft;
-PRAGMA cityparquet_read('/tmp/cp_test/pkg_out', 'delft');
+PRAGMA cityparquet_load('/tmp/cp_test/pkg_out', 'delft');
 SELECT count(*) FROM delft.building;
 ```
 
@@ -445,7 +445,7 @@ bit for bit — cityparquet-rs folds each object's declared extent into it, whic
 re-deriving from the geometry would narrow.
 
 ```sql
-PRAGMA cityparquet_read('test/data/cityparquet_rs_delft', 'rsd');
+PRAGMA cityparquet_load('test/data/cityparquet_rs_delft', 'rsd');
 PRAGMA insert_cityjsonseq('rsd', 'test/data/delft_append.city.jsonl');
 SELECT * FROM cityparquet_write('rsd', '/tmp/cp_test/rs_appended');
 

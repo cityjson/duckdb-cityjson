@@ -123,6 +123,64 @@ WHERE key = 'city';
 ----
 true
 
+# --- cityparquet_load loads a hosted package, footer included ---
+# Plain HTTP(S) has no directory listing and httpfs refuses a glob there, so the
+# package's files come from the assets of its metadata.json.
+statement ok
+PRAGMA cityparquet_load('https://cityparquet.open3d.city/data/delft', 'hosted');
+
+statement ok
+PRAGMA cityparquet_load('https://cityparquet.open3d.city/data/delft/', 'hosted_slashed');
+
+query I
+SELECT (SELECT COUNT(*) FROM hosted.building) =
+       (SELECT COUNT(*) FROM read_parquet('https://cityparquet.open3d.city/data/delft/building.parquet'));
+----
+true
+
+query TTTI
+SELECT table_name, file_name, role, cityparquet_city_field(city, 'crs') IS NOT NULL FROM hosted.__cityparquet;
+----
+building	building.parquet	object	true
+
+query I
+SELECT COUNT(*) FROM (
+  SELECT table_name, file_name, role, city FROM hosted.__cityparquet
+  EXCEPT ALL
+  SELECT table_name, file_name, role, city FROM hosted_slashed.__cityparquet);
+----
+0
+
+# --- cityparquet_read leaves the hosted files where they are, behind views ---
+statement ok
+PRAGMA cityparquet_read('https://cityparquet.open3d.city/data/delft', 'attached');
+
+query TT
+SELECT table_name, table_type FROM information_schema.tables WHERE table_schema = 'attached' ORDER BY table_name;
+----
+__cityparquet	BASE TABLE
+building	VIEW
+
+query I
+SELECT COUNT(*) FROM (
+  SELECT * FROM hosted.__cityparquet
+  EXCEPT ALL
+  SELECT * FROM attached.__cityparquet);
+----
+0
+
+query I
+SELECT (SELECT COUNT(*) FROM attached.building WHERE object_type = 'Building') =
+       (SELECT COUNT(*) FROM hosted.building WHERE object_type = 'Building');
+----
+true
+
+# A location that serves neither a metadata.json nor any file the specification names.
+statement error
+PRAGMA cityparquet_read('https://cityparquet.open3d.city/data/no_such_package', 'absent');
+----
+has no metadata.json naming a CityParquet object table or sidecar
+
 # --- a second dataset, so one bad file cannot mask a systematic fault ---
 query I
 SELECT COUNT(*) > 0 FROM read_cityjsonseq('https://cityjson.open3d.city/cityjsonseq/Railway.city.jsonl');

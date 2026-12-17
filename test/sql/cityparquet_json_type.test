@@ -112,11 +112,11 @@ UPDATE bad.building SET other = ' {"surveyed": true}' WHERE id = 'NL.IMBAG.Pand.
 statement ok
 SELECT COUNT(*) FROM cityparquet_write('bad', '{TEST_DIR}/bad_pkg', crs => 'EPSG:7415');
 
-# Reading the JSON-typed package back, through cityparquet_read: an insert of a
+# Reading the JSON-typed package back, through cityparquet_load: an insert of a
 # CityJSON source (whose reader carries JSON as VARCHAR) widens nothing and refuses
 # nothing, and the package writes out again.
 statement ok
-PRAGMA cityparquet_read('{TEST_DIR}/json_pkg', 'jr');
+PRAGMA cityparquet_load('{TEST_DIR}/json_pkg', 'jr');
 
 statement ok
 PRAGMA insert_cityjsonseq('jr', 'test/data/delft_append.city.jsonl');
@@ -183,7 +183,7 @@ WHERE name IN ('other', 'surfaces') AND converted_type = 'UTF8';
 5
 
 statement ok
-PRAGMA cityparquet_read('{TEST_DIR}/utf8_pkg', 'u');
+PRAGMA cityparquet_load('{TEST_DIR}/utf8_pkg', 'u');
 
 statement ok
 SELECT COUNT(*) FROM cityparquet_write('u', '{TEST_DIR}/utf8_rewritten', crs => 'EPSG:7415');
