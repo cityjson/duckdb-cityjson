@@ -141,7 +141,7 @@ SQL tests live in `test/sql/`. The wasm smoke test and the C++ harnesses under
 
 ## Documentation
 
-- **[docs/FUNCTIONS.md](docs/FUNCTIONS.md)** — every function, with worked examples
+- **[Document website](https://cityjson.github.io/duckdb-cityjson/#/)** — every function, with worked examples
 - **[docs/DESIGN_DOC.md](docs/DESIGN_DOC.md)** — architecture overview
 - **[docs/TRAPS.md](docs/TRAPS.md)** — implementation traps, per layer
 - **[docs/UPDATING.md](docs/UPDATING.md)** — bumping the DuckDB target version
