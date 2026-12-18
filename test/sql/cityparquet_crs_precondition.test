@@ -45,7 +45,7 @@ statement ok
 SELECT COUNT(*) FROM cityparquet_write('src', '{TEST_DIR}/known', crs => 'EPSG:7415');
 
 statement ok
-PRAGMA cityparquet_read('{TEST_DIR}/known', 'known');
+PRAGMA cityparquet_load('{TEST_DIR}/known', 'known');
 
 query I
 SELECT cityparquet_city_field(city, 'crs') LIKE '%Amersfoort%'
@@ -101,7 +101,7 @@ statement ok
 SELECT COUNT(*) FROM cityparquet_write('rail', '{TEST_DIR}/unknown');
 
 statement ok
-PRAGMA cityparquet_read('{TEST_DIR}/unknown', 'unk');
+PRAGMA cityparquet_load('{TEST_DIR}/unknown', 'unk');
 
 query II
 SELECT city LIKE '%"crs":null%', cityparquet_city_field(city, 'crs') IS NULL
@@ -187,7 +187,7 @@ statement ok
 SELECT COUNT(*) FROM cityparquet_write('md_src', '{TEST_DIR}/m_known', crs => 'EPSG:7415');
 
 statement ok
-PRAGMA cityparquet_read('{TEST_DIR}/m_known', 'm_known');
+PRAGMA cityparquet_load('{TEST_DIR}/m_known', 'm_known');
 
 # The same CRS on both sides, and the destination carries a sidecar whose footer has no
 # `crs` key at all.
@@ -204,7 +204,7 @@ statement ok
 SELECT COUNT(*) FROM cityparquet_write('ms_src', '{TEST_DIR}/m_same', crs => 'EPSG:7415');
 
 statement ok
-PRAGMA cityparquet_read('{TEST_DIR}/m_same', 'm_same');
+PRAGMA cityparquet_load('{TEST_DIR}/m_same', 'm_same');
 
 statement ok
 PRAGMA cityparquet_merge('m_known', 'm_same');
@@ -228,7 +228,7 @@ statement ok
 SELECT COUNT(*) FROM cityparquet_write('mo_src', '{TEST_DIR}/m_other', crs => 'EPSG:28992');
 
 statement ok
-PRAGMA cityparquet_read('{TEST_DIR}/m_other', 'm_other');
+PRAGMA cityparquet_load('{TEST_DIR}/m_other', 'm_other');
 
 statement error
 PRAGMA cityparquet_merge('m_known', 'm_other');
@@ -255,7 +255,7 @@ statement ok
 SELECT COUNT(*) FROM cityparquet_write('mn_src', '{TEST_DIR}/m_null');
 
 statement ok
-PRAGMA cityparquet_read('{TEST_DIR}/m_null', 'm_null');
+PRAGMA cityparquet_load('{TEST_DIR}/m_null', 'm_null');
 
 statement error
 PRAGMA cityparquet_merge('m_known', 'm_null');
@@ -285,7 +285,7 @@ statement ok
 SELECT COUNT(*) FROM cityparquet_write('mu_src', '{TEST_DIR}/m_unk');
 
 statement ok
-PRAGMA cityparquet_read('{TEST_DIR}/m_unk', 'm_unk');
+PRAGMA cityparquet_load('{TEST_DIR}/m_unk', 'm_unk');
 
 statement ok
 PRAGMA cityparquet_merge('m_null', 'm_unk');

@@ -52,7 +52,7 @@ std::string SourceExtensionsExpr(const std::string &source, const std::string &t
 std::string BuildMergeSQL(ClientContext &context, const std::string &destination, const std::string &source,
                           const MergeOptions &options) {
 	auto destination_tables = ObjectTablesInSchema(context, destination);
-	auto source_tables = ObjectTablesInSchema(context, source);
+	auto source_tables = ObjectTablesInSchema(context, source, false, PackageAccess::READ);
 	if (!options.tables.empty()) {
 		std::vector<std::string> filtered;
 		for (const auto &table : source_tables) {
@@ -64,7 +64,7 @@ std::string BuildMergeSQL(ClientContext &context, const std::string &destination
 	}
 
 	const auto destination_sidecars = SidecarTablesInSchema(context, destination);
-	const auto source_sidecars = SidecarTablesInSchema(context, source);
+	const auto source_sidecars = SidecarTablesInSchema(context, source, PackageAccess::READ);
 
 	std::string sql;
 

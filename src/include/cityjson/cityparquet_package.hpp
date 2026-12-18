@@ -59,16 +59,21 @@ std::string CityGMLClassForCityJSONType(const std::string &cityjson_type);
 //! remapped classes; mirrors cityparquet-rs decode.rs.
 std::string CityJSONTypeForCityGMLClass(const std::string &citygml_class);
 
-//! Object tables actually present in `schema`, sorted. Throws BinderException when the
+//! What a caller does with a package's relations. A file cityparquet_read left as a
+//! view can be selected from (READ) but not changed (EDIT).
+enum class PackageAccess { READ, EDIT };
+
+//! Object tables actually present in `schema`, sorted; with READ, views count too. Throws BinderException when the
 //! schema contains none — that is not a CityParquet package.
 //! `allow_none` returns an empty list for a schema that holds none yet -- a package being
 //! started -- instead of refusing it.
 std::vector<std::string> ObjectTablesInSchema(ClientContext &context, const std::string &schema,
-                                              bool allow_none = false);
+                                              bool allow_none = false, PackageAccess access = PackageAccess::EDIT);
 
 //! Sidecar tables actually present in `schema`, sorted. May legitimately be empty: a
 //! source with no appearance produces no sidecars.
-std::vector<std::string> SidecarTablesInSchema(ClientContext &context, const std::string &schema);
+std::vector<std::string> SidecarTablesInSchema(ClientContext &context, const std::string &schema,
+                                               PackageAccess access = PackageAccess::EDIT);
 
 //! Quoted "schema"."table", safe to concatenate into generated SQL.
 std::string QualifiedName(const std::string &schema, const std::string &table);
@@ -118,10 +123,17 @@ std::string AllObjectsCTE(ClientContext &context, const std::string &schema,
 //! True when `schema.table` has a column of this (lower-cased) name.
 bool HasColumn(ClientContext &context, const std::string &schema, const std::string &table, const std::string &column);
 
-//! Loads a CityParquet package directory into `schema`: one table per file found, plus
-//! a `__cityparquet` row per file with the footer's `city` object recovered via
-//! parquet_kv_metadata -- the one thing a hand-rolled read_parquet load throws away.
-std::string BuildReadSQL(ClientContext &context, const std::string &directory, const std::string &schema);
+//! How a package's files become relations: VIEWS (cityparquet_read) leaves each file
+//! where it is behind a view over read_parquet, read-only, which a query prunes and
+//! filters at the source; TABLES (cityparquet_load) reads each file in full into a
+//! table the package layer can edit, validate and write.
+enum class PackageLoad { TABLES, VIEWS };
+
+//! Loads a CityParquet package directory into `schema`: one table or view per file
+//! found, plus a `__cityparquet` row per file with the footer's `city` object recovered
+//! via parquet_kv_metadata -- the one thing a hand-rolled read_parquet load throws away.
+std::string BuildReadSQL(ClientContext &context, const std::string &directory, const std::string &schema,
+                         PackageLoad load);
 
 //! Registers cityparquet_init (pragma) and cityparquet_init_sql (scalar).
 void RegisterCityParquetPackageFunctions(ExtensionLoader &loader);
