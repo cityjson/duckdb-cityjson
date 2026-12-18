@@ -31,6 +31,7 @@
 #include <array>
 #include <regex>
 #include <cmath>
+#include <map>
 #include <set>
 
 namespace duckdb {
@@ -125,7 +126,9 @@ struct WrittenFile {
 struct PackageInventory {
 	std::set<std::string> lods;
 	std::set<std::string> co_types;
-	std::set<std::string> attributes;
+	//! Attribute name -> its stac-city3d type (String, Number, Boolean, Date, Array or
+	//! Object). The first table that has the attribute decides its type.
+	std::map<std::string, std::string> attributes;
 	int64_t city_objects = 0;
 	int64_t materials = 0;
 	int64_t textures = 0;
@@ -412,14 +415,48 @@ void RefuseNonObjectOther(Connection &connection, ClientContext &context, const 
 	}
 }
 
+//! The stac-city3d attribute type of a column, from its DuckDB type. The schema allows
+//! String, Number, Boolean, Date, Array and Object. A JSON column holds an object or a
+//! mixed array, and is an Object, as cityparquet-rs writes it.
+std::string StacAttributeType(const LogicalType &type) {
+	if (type.IsJSONType()) {
+		return "Object";
+	}
+	if (type.IsNumeric()) {
+		return "Number";
+	}
+	if (type.id() == LogicalTypeId::DATE || LogicalType::TypeIsTimestamp(type) ||
+	    type.id() == LogicalTypeId::TIMESTAMP_TZ_NS) {
+		return "Date";
+	}
+	switch (type.id()) {
+	case LogicalTypeId::BOOLEAN:
+		return "Boolean";
+	case LogicalTypeId::LIST:
+	case LogicalTypeId::ARRAY:
+		return "Array";
+	case LogicalTypeId::STRUCT:
+	case LogicalTypeId::MAP:
+		return "Object";
+	default:
+		return "String";
+	}
+}
+
 //! Fold one object table into the package-level inventory.
-void CollectInventory(Connection &connection, const std::string &catalog, const std::string &schema,
-                      const std::string &table, int64_t rows, const std::vector<ColumnFacts> &facts,
-                      const std::vector<std::string> &attributes, const std::vector<ExtensionDeclaration> &declarations,
-                      PackageInventory &inventory) {
+void CollectInventory(Connection &connection, ClientContext &context, const std::string &catalog,
+                      const std::string &schema, const std::string &table, int64_t rows,
+                      const std::vector<ColumnFacts> &facts, const std::vector<std::string> &attributes,
+                      const std::vector<ExtensionDeclaration> &declarations, PackageInventory &inventory) {
 	inventory.city_objects += rows;
+	std::map<std::string, LogicalType> column_types;
+	for (auto &column : TableColumns(context, schema, table)) {
+		column_types.emplace(column.name, column.type);
+	}
 	for (const auto &attribute : attributes) {
-		inventory.attributes.insert(attribute);
+		auto found = column_types.find(attribute);
+		inventory.attributes.emplace(
+		    attribute, StacAttributeType(found == column_types.end() ? LogicalType::VARCHAR : found->second));
 	}
 	for (const auto &column : facts) {
 		inventory.Cover(column);
@@ -435,11 +472,14 @@ void CollectInventory(Connection &connection, const std::string &catalog, const 
 
 	// The source type vocabulary, per the specification: the STAC Item mirrors the
 	// source model's inventory, not the by-module routing that put the rows in this file.
-	// An extension class is listed with CityJSON's `+`, not its namespace prefix.
+	// The package stores CityGML 3.0 class names, and the stac-city3d schema allows only
+	// the CityJSON ones, so the four that differ get their CityJSON spelling back. An
+	// extension class is listed with CityJSON's `+`, not its namespace prefix.
 	auto types = Run(connection, "SELECT DISTINCT object_type FROM " + QualifiedName(catalog, schema, table) +
 	                                 " WHERE object_type IS NOT NULL");
 	for (idx_t row = 0; row < types.size(); row++) {
-		inventory.co_types.insert(RestorePlusName(types.GetValue(0, row).ToString(), declarations));
+		inventory.co_types.insert(
+		    RestorePlusName(CityJSONTypeForCityGMLClass(types.GetValue(0, row).ToString()), declarations));
 	}
 
 	if (inventory.semantic_surfaces) {
@@ -1020,7 +1060,7 @@ static unique_ptr<GlobalTableFunctionState> WriteInitGlobal(ClientContext &conte
 					attributes.push_back(name);
 				}
 			}
-			CollectInventory(connection, bind_data.catalog, bind_data.schema, table, rows, facts, attributes,
+			CollectInventory(connection, context, bind_data.catalog, bind_data.schema, table, rows, facts, attributes,
 			                 declarations, inventory);
 			auto carried_entry = carried.find(table);
 			const auto city = BuildCityJson(carried_entry == carried.end() ? std::string() : carried_entry->second,
@@ -1185,7 +1225,11 @@ static unique_ptr<GlobalTableFunctionState> WriteInitGlobal(ClientContext &conte
 		properties["city3d:lods"] = json(inventory.lods);
 		properties["city3d:co_types"] = json(inventory.co_types);
 		properties["city3d:city_objects"] = inventory.city_objects;
-		properties["city3d:attributes"] = json(inventory.attributes);
+		json attributes = json::array();
+		for (const auto &attribute : inventory.attributes) {
+			attributes.push_back({{"name", attribute.first}, {"type", attribute.second}});
+		}
+		properties["city3d:attributes"] = std::move(attributes);
 		properties["city3d:semantic_surfaces"] = inventory.semantic_surfaces;
 		properties["city3d:materials"] = inventory.materials > 0;
 		properties["city3d:textures"] = inventory.textures > 0;

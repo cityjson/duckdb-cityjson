@@ -258,3 +258,11 @@ The documents are the test files of the `citygml2` and `citygml3` crates (citypa
   (`plateau/schemas/iur/uro/3.2/urbanObject.xsd`). MLIT, under the
   [PLATEAU site policy](https://www.mlit.go.jp/plateau/site-policy/), which is
   compatible with CC BY 4.0.
+
+## generic_attributes.city.json
+
+Hand-made. One `GenericCityObject` with one LoD 1 triangle and one attribute of each kind
+the stac-city3d v0.2.0 schema names: a string, a decimal and an integer number, a
+boolean, a date string, a list and an object. The readers type them VARCHAR, DOUBLE,
+BIGINT, BOOLEAN, DATE, VARCHAR[] and JSON. `cityparquet_stac_item.test` writes it to a
+package and checks the STAC Item against that schema.
