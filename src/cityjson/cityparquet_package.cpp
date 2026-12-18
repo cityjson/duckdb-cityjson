@@ -129,17 +129,19 @@ std::string Literal(const std::string &text) {
 
 namespace {
 
-//! Lower-cased names of the tables that exist in `schema`. Refuses a schema that holds
-//! a package file as a view, which is how cityparquet_read leaves it: everything that
-//! asks for a package's tables edits, validates or writes them, and a view over a
-//! Parquet file is none of those things' subject.
-std::set<std::string> TablesInSchema(ClientContext &context, const std::string &schema) {
+//! Lower-cased names of the package relations that exist in `schema`. A package file
+//! may be a view, which is how cityparquet_read leaves it: READ counts views with the
+//! tables, since a reader only selects from them; EDIT refuses a schema holding one,
+//! because a view over a Parquet file cannot be inserted into, updated or deleted from.
+std::set<std::string> TablesInSchema(ClientContext &context, const std::string &schema, PackageAccess access) {
 	std::set<std::string> present;
 	std::string lazy;
 	auto &schema_entry = Catalog::GetSchema(context, Identifier::InvalidCatalog(), Identifier(schema));
 	schema_entry.Scan(context, CatalogType::TABLE_ENTRY, [&](CatalogEntry &entry) {
 		const auto name = StringUtil::Lower(entry.name.GetIdentifierName());
 		if (entry.type == CatalogType::TABLE_ENTRY) {
+			present.insert(name);
+		} else if (entry.type == CatalogType::VIEW_ENTRY && access == PackageAccess::READ) {
 			present.insert(name);
 		} else if (entry.type == CatalogType::VIEW_ENTRY && lazy.empty() &&
 		           (std::find(ModuleTableNames().begin(), ModuleTableNames().end(), name) != ModuleTableNames().end() ||
@@ -150,7 +152,7 @@ std::set<std::string> TablesInSchema(ClientContext &context, const std::string &
 	});
 	if (!lazy.empty()) {
 		throw BinderException("cityparquet: '%s.%s' is a view, as cityparquet_read leaves a package's files; load the "
-		                      "package with cityparquet_load to edit, validate or write it",
+		                      "package with cityparquet_load to change it",
 		                      schema, lazy);
 	}
 	return present;
@@ -183,11 +185,9 @@ namespace {
 std::vector<std::string> ColumnsWithPrefix(ClientContext &context, const std::string &schema, const std::string &table,
                                            const std::string &prefix) {
 	std::vector<std::string> found;
-	auto &catalog_entry = LookupTable(context, schema, table);
-	auto &entry = catalog_entry.Cast<TableCatalogEntry>();
-	for (auto &column : entry.GetColumns().Logical()) {
-		if (MatchesLodSuffix(StringUtil::Lower(column.Name().GetIdentifierName()), prefix)) {
-			found.push_back(column.Name().GetIdentifierName());
+	for (const auto &column : TableColumns(context, schema, table)) {
+		if (MatchesLodSuffix(StringUtil::Lower(column.name), prefix)) {
+			found.push_back(column.name);
 		}
 	}
 	return found;
@@ -216,8 +216,9 @@ static std::vector<std::string> RegisteredObjectTables(ClientContext &context, c
 	return registered;
 }
 
-std::vector<std::string> ObjectTablesInSchema(ClientContext &context, const std::string &schema, bool allow_none) {
-	const auto present = TablesInSchema(context, schema);
+std::vector<std::string> ObjectTablesInSchema(ClientContext &context, const std::string &schema, bool allow_none,
+                                              PackageAccess access) {
+	const auto present = TablesInSchema(context, schema, access);
 	auto candidates = ModuleTableNames();
 	for (const auto &table : RegisteredObjectTables(context, schema, present)) {
 		const auto &sidecars = SidecarTableNames();
@@ -236,8 +237,9 @@ std::vector<std::string> ObjectTablesInSchema(ClientContext &context, const std:
 	return found;
 }
 
-std::vector<std::string> SidecarTablesInSchema(ClientContext &context, const std::string &schema) {
-	return Intersect(TablesInSchema(context, schema), SidecarTableNames());
+std::vector<std::string> SidecarTablesInSchema(ClientContext &context, const std::string &schema,
+                                               PackageAccess access) {
+	return Intersect(TablesInSchema(context, schema, access), SidecarTableNames());
 }
 
 std::vector<std::string> GeometryLodColumns(ClientContext &context, const std::string &schema,
@@ -253,9 +255,8 @@ std::vector<std::string> AppearanceLodColumns(ClientContext &context, const std:
 }
 
 bool HasColumn(ClientContext &context, const std::string &schema, const std::string &table, const std::string &column) {
-	auto &entry = LookupTable(context, schema, table);
-	for (auto &existing : entry.Cast<TableCatalogEntry>().GetColumns().Logical()) {
-		if (StringUtil::Lower(existing.Name().GetIdentifierName()) == column) {
+	for (const auto &existing : TableColumns(context, schema, table)) {
+		if (StringUtil::Lower(existing.name) == column) {
 			return true;
 		}
 	}

@@ -59,9 +59,8 @@ std::set<std::string> ReferencedColumns(const std::string &predicate) {
 
 std::set<std::string> ColumnNames(ClientContext &context, const std::string &schema, const std::string &table) {
 	std::set<std::string> names;
-	auto &catalog_entry = LookupTable(context, schema, table);
-	for (auto &column : catalog_entry.Cast<TableCatalogEntry>().GetColumns().Logical()) {
-		names.insert(StringUtil::Lower(column.Name().GetIdentifierName()));
+	for (const auto &column : TableColumns(context, schema, table)) {
+		names.insert(StringUtil::Lower(column.name));
 	}
 	return names;
 }
