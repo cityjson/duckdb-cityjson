@@ -1291,7 +1291,11 @@ Three things worth knowing:
   the `geo`-or-no-`geo` decision depends on the data. Mutate, commit, then write.
 
 `metadata.json` is the **dataset-level** view where the footers are per-file, so
-every `city3d:*` field is a union or sum across the package. It carries the
+every `city3d:*` field is a union or sum across the package. The Item declares the
+stac-city3d v0.2.0 schema and follows it: `city3d:co_types` lists CityJSON type
+names (`GenericCityObject`, not the stored `GenericOccupiedSpace`), and
+`city3d:attributes` lists `{"name", "type"}` objects whose type (`String`,
+`Number`, `Boolean`, `Date`, `Array` or `Object`) comes from the column type. It carries the
 Projection extension (`proj:projjson`, `proj:bbox`) and each asset's `file:size`,
 but no per-asset row count. `properties.datetime`, which STAC requires, is the
 source's `referenceDate` when a footer carries the source metadata

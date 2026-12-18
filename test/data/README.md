@@ -230,3 +230,11 @@ Hand-made. `extension_own_file.city.json` holds one `+ThermalZone` of the Energy
 extension, a class whose name is no core class. `extension_specialised.city.json` is the
 same file with the extension's declaration carrying an `extraCityObjects` schema for
 `+ThermalZone` whose `allOf` refers to `cityobjects.schema.json#/_AbstractBuilding`.
+
+## generic_attributes.city.json
+
+Hand-made. One `GenericCityObject` with one LoD 1 triangle and one attribute of each kind
+the stac-city3d v0.2.0 schema names: a string, a decimal and an integer number, a
+boolean, a date string, a list and an object. The readers type them VARCHAR, DOUBLE,
+BIGINT, BOOLEAN, DATE, VARCHAR[] and JSON. `cityparquet_stac_item.test` writes it to a
+package and checks the STAC Item against that schema.
