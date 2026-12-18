@@ -11,10 +11,8 @@ name = "citygml_ffi"
 crate-type = ["staticlib", "rlib"]
 
 [dependencies]
-# The crates as of cityjson/cityparquet#63 (`Source`), which no crates.io release
-# holds yet. To be replaced by that release (`version = "=0.2.0"`) once it exists:
-# a git dependency makes cargo clone the whole monorepo.
-citygml = { package = "citygml-rs", git = "https://github.com/cityjson/cityparquet", rev = "cdead2ffca3d1daeee9464ec19a9150bf078696d" }
+# Exact: the C interface follows one release of the crates' types.
+citygml = { package = "citygml-rs", version = "=0.2.0" }
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["float_roundtrip"] }
 
