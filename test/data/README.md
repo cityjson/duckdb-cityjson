@@ -231,6 +231,34 @@ extension, a class whose name is no core class. `extension_specialised.city.json
 same file with the extension's declaration carrying an `extraCityObjects` schema for
 `+ThermalZone` whose `allOf` refers to `cityobjects.schema.json#/_AbstractBuilding`.
 
+## citygml/
+
+CityGML 2.0 and 3.0 documents, each with the CityJSONSeq the `citygml` crates read it
+as beside it (`<name>.city.jsonl`). `rust/citygml-ffi/examples/expected.rs` writes those
+with the crates alone, so neither the C interface nor this extension takes part in the
+files `citygml_read.test` compares `read_citygml` against.
+
+The documents are the test files of the `citygml2` and `citygml3` crates (cityparquet,
+`lib/citygml-rs/crates/*/tests/data/`):
+
+- `v2/b1_lod2_cs_w_sem.gml`: libcitygml's sample of a building whose LoD 2
+  CompositeSolid is tagged by xlinked boundary surfaces.
+- `v2/building_citymodel_appearance.gml`: hand-written, a building whose material and
+  texture are declared at the CityModel level, after the building.
+- `v2/railway_trees_fragment.gml`: what `citygml-tools from-cityjson` (citygml-tools
+  2.5.0) writes from cityjson.org's LoD 3 Railway (after the KIT/IAI Railway reference
+  dataset, free for unrestricted use), cut to the CityObjectGroup, the fifteen trees
+  whose `ImplicitGeometry`s place three relative geometries, and the CityModel-level
+  appearance.
+- `v3/`: `citygml-tools upgrade -l -s -r` on the two `v2` files of the same name.
+- `plateau/udx/bldg/53394519_bldg_6697_op_fragment.gml`: the root element, the
+  envelope and the first three `cityObjectMember`s of the building file of PLATEAU
+  Chiyoda-ku 2025 (`13101_chiyoda-ku_pref_2025_citygml_1_op`), at the path the archive
+  gives it, with the i-UR ADE schema it names by a relative path
+  (`plateau/schemas/iur/uro/3.2/urbanObject.xsd`). MLIT, under the
+  [PLATEAU site policy](https://www.mlit.go.jp/plateau/site-policy/), which is
+  compatible with CC BY 4.0.
+
 ## generic_attributes.city.json
 
 Hand-made. One `GenericCityObject` with one LoD 1 triangle and one attribute of each kind

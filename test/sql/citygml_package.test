@@ -1,0 +1,126 @@
+# name: test/sql/citygml_package.test
+# description: CityGML goes into a CityParquet package with insert_citygml and comes back out as CityGML
+# group: [sql]
+
+require cityjson
+
+require parquet
+
+statement ok
+CREATE SCHEMA city;
+
+statement ok
+CREATE TABLE city.building AS
+  SELECT * FROM read_citygml('test/data/citygml/v2/b1_lod2_cs_w_sem.gml', appearance := 'sidecar') LIMIT 0;
+
+statement ok
+PRAGMA cityparquet_init('city');
+
+statement ok
+PRAGMA insert_citygml('city', 'test/data/citygml/v2/b1_lod2_cs_w_sem.gml');
+
+# Each object goes to the table of its CityGML module, and the document's
+# templates, materials and textures to the sidecars.
+statement ok
+PRAGMA insert_citygml('city', 'test/data/citygml/v2/railway_trees_fragment.gml', create_tables = true);
+
+query II
+SELECT table_name, estimated_size FROM duckdb_tables()
+WHERE schema_name = 'city' AND table_name <> '__cityparquet' ORDER BY table_name;
+----
+building	1
+generics	1
+implicit_geometries	3
+materials	2
+textures	2
+vegetation	15
+
+# An id the package already holds is refused, as for the other formats
+statement error
+PRAGMA insert_citygml('city', 'test/data/citygml/v2/b1_lod2_cs_w_sem.gml');
+----
+already
+
+statement ok
+CREATE TABLE written AS SELECT * FROM cityparquet_write('city', '{TEST_DIR}/citygml_pkg/', crs => 'EPSG:7415');
+
+statement ok
+PRAGMA cityparquet_read('{TEST_DIR}/citygml_pkg', 'pkg');
+
+# The package out as CityGML and as CityJSONSeq: the same rows through the two
+# writers must read back the same.
+statement ok
+COPY (SELECT * FROM pkg.vegetation UNION ALL BY NAME SELECT * FROM pkg.generics)
+TO '{TEST_DIR}/pkg.gml' (FORMAT citygml, STRICT true,
+  metadata_query 'SELECT max(cityparquet_city_field(city, ''crs'')) AS crs FROM pkg.__cityparquet WHERE role = ''object''',
+  materials_query 'SELECT * FROM pkg.materials', textures_query 'SELECT * FROM pkg.textures',
+  implicit_geometries_query 'SELECT * FROM pkg.implicit_geometries');
+
+statement ok
+COPY (SELECT * FROM pkg.vegetation UNION ALL BY NAME SELECT * FROM pkg.generics)
+TO '{TEST_DIR}/pkg.city.jsonl' (FORMAT cityjsonseq,
+  metadata_query 'SELECT max(cityparquet_city_field(city, ''crs'')) AS crs FROM pkg.__cityparquet WHERE role = ''object''',
+  materials_query 'SELECT * FROM pkg.materials', textures_query 'SELECT * FROM pkg.textures',
+  implicit_geometries_query 'SELECT * FROM pkg.implicit_geometries');
+
+query I
+SELECT reference_system.code FROM cityjson_metadata('{TEST_DIR}/pkg.gml');
+----
+7415
+
+# A template's id is its position among the document's templates, which the
+# CityGML reader numbers in the order the objects use them. So each object is
+# compared with its template resolved, not by the id.
+statement ok
+CREATE MACRO resolved_gml(path) AS TABLE
+  SELECT r.* EXCLUDE (implicit_geometry), r.implicit_geometry.point AS point,
+         r.implicit_geometry.transformationMatrix AS matrix, t.* EXCLUDE (id)
+  FROM read_citygml(path) r
+  LEFT JOIN cityjson_implicit_geometries(path) t ON t.id = r.implicit_geometry.id;
+
+statement ok
+CREATE MACRO resolved_seq(path) AS TABLE
+  SELECT r.* EXCLUDE (implicit_geometry), r.implicit_geometry.point AS point,
+         r.implicit_geometry.transformationMatrix AS matrix, t.* EXCLUDE (id)
+  FROM read_cityjsonseq(path) r
+  LEFT JOIN cityjson_implicit_geometries(path) t ON t.id = r.implicit_geometry.id;
+
+query I
+SELECT count(*) FROM resolved_gml('{TEST_DIR}/pkg.gml');
+----
+16
+
+query I
+SELECT count(*) FROM (
+  FROM resolved_gml('{TEST_DIR}/pkg.gml') EXCEPT ALL FROM resolved_seq('{TEST_DIR}/pkg.city.jsonl'));
+----
+0
+
+query I
+SELECT count(*) FROM (
+  FROM resolved_seq('{TEST_DIR}/pkg.city.jsonl') EXCEPT ALL FROM resolved_gml('{TEST_DIR}/pkg.gml'));
+----
+0
+
+# The building, out as CityGML 3.0, is the building of the 3.0 edition of the
+# same document, which names it by another id
+statement ok
+COPY (SELECT * FROM pkg.building) TO '{TEST_DIR}/pkg_building.gml' (FORMAT citygml, VERSION '3.0', STRICT true);
+
+query I
+SELECT cityjson_citygml_version(content) FROM read_text('{TEST_DIR}/pkg_building.gml');
+----
+3.0
+
+query I
+SELECT count(*) FROM (
+  SELECT * EXCLUDE (id, feature_id) FROM read_citygml('{TEST_DIR}/pkg_building.gml')
+  EXCEPT ALL
+  SELECT * EXCLUDE (id, feature_id) FROM read_citygml('test/data/citygml/v3/b1_lod2_cs_w_sem.gml'));
+----
+0
+
+query I
+SELECT id FROM read_citygml('{TEST_DIR}/pkg_building.gml');
+----
+Building_1

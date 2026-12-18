@@ -51,7 +51,7 @@ CopyColumnRole DetectColumnRole(const std::string &name, const LogicalType &type
 //! The output format a COPY TO was bound with. One enum, not a boolean per format:
 //! every dispatch site names the format it handles, and a new format cannot fall
 //! through an `else` into the CityJSON writer.
-enum class CopyFormat : uint8_t { CityJSON, CityJSONSeq, FlatCityBuf, Obj, Gltf, Glb };
+enum class CopyFormat : uint8_t { CityJSON, CityJSONSeq, FlatCityBuf, Obj, Gltf, Glb, CityGML };
 
 inline bool IsMeshFormat(CopyFormat format) {
 	return format == CopyFormat::Obj || format == CopyFormat::Gltf || format == CopyFormat::Glb;
@@ -65,6 +65,13 @@ struct CityJSONCopyBindData : public FunctionData {
 	std::vector<std::string> fcb_attr_index_columns; // parsed from attr_index, empty = none
 	std::optional<uint16_t> fcb_branching_factor;
 	std::optional<uint16_t> fcb_index_node_size;
+
+	// CityGML write options (COPY TO ... FORMAT citygml).
+	int32_t citygml_version = 2; // 2 = CityGML 2.0, 3 = CityGML 3.0
+	std::optional<std::string> citygml_srs_name;
+	std::map<std::string, std::string> citygml_ade_xmlns;   // prefix -> namespace
+	std::map<std::string, std::string> citygml_ade_schemas; // namespace -> schema location
+	bool citygml_strict = false;                            // fail when the CityGML version cannot hold something
 
 	// Mesh write options (COPY TO ... FORMAT obj | gltf | glb).
 	std::optional<std::string> mesh_lod; // normalised; nullopt = highest per object
@@ -240,6 +247,9 @@ json AttributeValueToJson(const Value &val);
 
 void RegisterCityJSONCopyFunction(ExtensionLoader &loader);
 void RegisterCityJSONSeqCopyFunction(ExtensionLoader &loader);
+#ifdef CITYJSON_HAS_CITYGML
+void RegisterCityGMLCopyFunction(ExtensionLoader &loader);
+#endif
 
 #ifdef CITYJSON_HAS_FCB
 void RegisterFlatCityBufCopyFunction(ExtensionLoader &loader);

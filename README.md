@@ -10,6 +10,7 @@ A DuckDB extension for reading, querying, and writing [CityJSON](https://www.cit
 
 - **Read** CityJSON (`.city.json`), CityJSONSeq (`.city.jsonl`) and FlatCityBuf (`.fcb`) as tables
 - **Write** all three formats via `COPY … TO`
+- **CityGML 2.0 and 3.0** — read as the same tables, written back in either version, ADEs included
 - **Remote files** — HTTP, HTTPS, S3, GCS URLs (`httpfs` is auto-loaded)
 - **Automatic schema inference** — CityJSON attributes become typed DuckDB columns
 - **CityParquet wide layout** — one WKB geometry column per LoD plus a `bbox` extent, ready for `COPY … TO (FORMAT PARQUET)`
@@ -74,6 +75,8 @@ TO 'delft.city.jsonl' (FORMAT cityjsonseq);
 | `read_cityjson(path, …)` | Read `.city.json` — one row per CityObject |
 | `read_cityjsonseq(path, …)` | Read `.city.jsonl`, streamed |
 | `read_flatcitybuf(path, …)` | Read `.fcb`, with R-tree bbox and attribute-index pushdown |
+| `read_citygml(path, …)` | Read CityGML 2.0 or 3.0 (`.gml`), streamed |
+| `COPY … TO (FORMAT citygml, VERSION '2.0'\|'3.0')` | Write CityGML |
 | `cityjson_metadata(path)` | Dataset metadata — version, CRS, transform, counts |
 | `cityjsonseq_metadata(path)` / `flatcitybuf_metadata(path)` | The same, for the other two formats |
 | `COPY … TO (FORMAT cityjson\|cityjsonseq\|flatcitybuf)` | Write any of the three formats |
@@ -131,6 +134,10 @@ Requires CMake 3.24+, a C++20 compiler, and the DuckDB submodule.
 [flatcitybuf](https://github.com/cityjson/flatcitybuf) C++ library as a vcpkg
 port. Disable with `EXT_FLAGS="-DCITYJSON_ENABLE_FCB=OFF" GEN=ninja make`, or for
 local development build it into a gitignored prefix with `just vendor-fcb`.
+
+**CityGML** support is on by default and needs a Rust toolchain: the
+[`citygml`](https://crates.io/crates/citygml-rs) crates are built by cargo inside
+the CMake build. Disable with `EXT_FLAGS="-DCITYJSON_ENABLE_CITYGML=OFF"`.
 
 **DuckDB-Wasm** artefacts are built by CI for `wasm_mvp` / `wasm_eh` /
 `wasm_threads`. Reproduce the first locally with `just wasm-setup` then

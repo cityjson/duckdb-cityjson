@@ -25,6 +25,66 @@ set(LOADABLE_EXTENSION_NAME ${TARGET_NAME}_loadable_extension)
 project(${TARGET_NAME})
 include_directories(src/include)
 
+# CityGML 2.0 / 3.0 support. The parsing and serialising are the `citygml` Rust
+# crates'; rust/citygml-ffi wraps them in a C interface and is built by cargo,
+# through Corrosion, into a static library this extension links. Needs a Rust
+# toolchain; OFF builds the extension without CityGML.
+option(CITYJSON_ENABLE_CITYGML "Enable CityGML support (needs Rust)" ON)
+
+# wasm_threads builds without it: it links with shared memory, which refuses
+# Rust's prebuilt standard library for wasm32-unknown-emscripten (built without
+# atomics).
+if(CITYJSON_ENABLE_CITYGML AND "${DUCKDB_EXPLICIT_PLATFORM}" STREQUAL
+                               "wasm_threads")
+  message(STATUS "CityGML support is not built for wasm_threads")
+  set(CITYJSON_ENABLE_CITYGML OFF)
+endif()
+
+if(CITYJSON_ENABLE_CITYGML)
+  # extension-ci-tools' Makefile passes Rust_CARGO_TARGET where the host
+  # toolchain is not the target (macOS cross builds, the Windows GNU platforms).
+  # Two cases are left to name here. A wasm build is recognised by the
+  # toolchain, never by which rustup targets happen to be installed.
+  if(NOT Rust_CARGO_TARGET)
+    if(EMSCRIPTEN)
+      set(Rust_CARGO_TARGET "wasm32-unknown-emscripten")
+    elseif("${DUCKDB_EXPLICIT_PLATFORM}" STREQUAL "linux_amd64_musl")
+      set(Rust_CARGO_TARGET "x86_64-unknown-linux-musl")
+    endif()
+  endif()
+
+  include(FetchContent)
+  FetchContent_Declare(
+    Corrosion
+    GIT_REPOSITORY https://github.com/corrosion-rs/corrosion.git
+    GIT_TAG v0.5.2)
+  FetchContent_MakeAvailable(Corrosion)
+
+  # --locked: the committed Cargo.lock decides every version, here and in CI.
+  corrosion_import_crate(
+    MANIFEST_PATH
+    "${CMAKE_CURRENT_LIST_DIR}/rust/citygml-ffi/Cargo.toml"
+    CRATES
+    citygml-ffi
+    CRATE_TYPES
+    staticlib
+    LOCKED)
+
+  # cargo also links a dynamic library of a dependency that declares one
+  # (cjseq), and rustc asks for libgcc_eh there. Rtools' static MinGW toolchain
+  # has none (its libgcc holds the unwinder), so a linker script that names
+  # nothing stands in.
+  if(MINGW)
+    set(CITYGML_MINGW_LIB_DIR "${CMAKE_CURRENT_BINARY_DIR}/citygml-mingw-lib")
+    file(WRITE "${CITYGML_MINGW_LIB_DIR}/libgcc_eh.a"
+         "/* nothing: libgcc holds the unwinder */\n")
+    corrosion_set_env_vars(
+      citygml_ffi
+      "CARGO_TARGET_X86_64_PC_WINDOWS_GNU_RUSTFLAGS=-L native=${CITYGML_MINGW_LIB_DIR}"
+    )
+  endif()
+endif()
+
 set(EXTENSION_SOURCES
     src/cityjson_extension.cpp
     # Foundation layer
@@ -71,6 +131,10 @@ set(EXTENSION_SOURCES
     # Metadata table
     src/cityjson/metadata_table.cpp
     src/cityjson/metadata_table_function.cpp
+    # CityGML (compiled always but guarded by #ifdef CITYJSON_HAS_CITYGML)
+    src/cityjson/citygml_functions.cpp
+    src/cityjson/citygml_reader.cpp
+    src/cityjson/citygml_writer.cpp
     # FlatCityBuf (compiled always but guarded by #ifdef CITYJSON_HAS_FCB)
     src/cityjson/duckdb_fs_range_reader.cpp
     src/cityjson/fcb_selective_convert.cpp
@@ -131,10 +195,21 @@ option(CITYJSON_ENABLE_FCB "Enable FlatCityBuf (.fcb) support" ON)
 # flatbuffers is flatcitybuf's own dependency and needs listing explicitly for
 # the same reason -- nothing transitive survives the trip through a plain emcc
 # invocation.
-if(EMSCRIPTEN AND CITYJSON_ENABLE_FCB)
-  set(DUCKDB_EXTENSION_CITYJSON_LINKED_LIBS
+if(EMSCRIPTEN)
+  set(_cityjson_wasm_linked_libs "")
+  if(CITYJSON_ENABLE_FCB)
+    string(
+      APPEND
+      _cityjson_wasm_linked_libs
       "$<TARGET_FILE:flatcitybuf::flatcitybuf> $<TARGET_FILE:flatbuffers::flatbuffers>"
-  )
+    )
+  endif()
+  # The Rust archive goes the same way, for the same reason.
+  if(CITYJSON_ENABLE_CITYGML)
+    string(APPEND _cityjson_wasm_linked_libs
+           " $<TARGET_FILE:citygml_ffi-static>")
+  endif()
+  set(DUCKDB_EXTENSION_CITYJSON_LINKED_LIBS "${_cityjson_wasm_linked_libs}")
 endif()
 
 build_static_extension(${TARGET_NAME} ${EXTENSION_SOURCES})
@@ -317,6 +392,19 @@ if(CITYJSON_ENABLE_FCB)
   target_compile_definitions(${LOADABLE_EXTENSION_NAME}
                              PRIVATE CITYJSON_HAS_FCB)
   message(STATUS "FlatCityBuf support enabled (native C++, vendored)")
+endif()
+
+# CityGML: link the Rust archive. The plain signature on the static extension
+# records it as an interface dependency too, so the binaries DuckDB links the
+# extension into (the shell, unittest) get the archive after the extension's
+# own, where a single-pass linker still resolves it.
+if(CITYJSON_ENABLE_CITYGML)
+  target_link_libraries(${EXTENSION_NAME} citygml_ffi-static)
+  target_link_libraries(${LOADABLE_EXTENSION_NAME} citygml_ffi-static)
+  target_compile_definitions(${EXTENSION_NAME} PRIVATE CITYJSON_HAS_CITYGML)
+  target_compile_definitions(${LOADABLE_EXTENSION_NAME}
+                             PRIVATE CITYJSON_HAS_CITYGML)
+  message(STATUS "CityGML support enabled (Rust, rust/citygml-ffi)")
 endif()
 
 # nlohmann_json is the extension's one true library dependency besides

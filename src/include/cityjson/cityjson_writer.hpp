@@ -5,6 +5,7 @@
 #include "duckdb/common/file_system.hpp"
 #include <string>
 #include <vector>
+#include <functional>
 #include <map>
 #include <array>
 #include <optional>
@@ -72,6 +73,19 @@ public:
 	                 const std::vector<std::string> &feature_order,
 	                 const std::optional<json> &appearance_header = std::nullopt,
 	                 const std::map<std::string, json> &appearance_by_feature = {});
+
+	/**
+	 * The lines of a CityJSONSeq file, handed to `line` one at a time without
+	 * their line ending: the metadata header, then one CityJSONFeature per
+	 * feature. WriteCityJSONSeq writes them to a file; the CityGML writer feeds
+	 * them to the library that serialises CityGML.
+	 */
+	static void EmitCityJSONSeq(const CityJSONWriteMetadata &metadata,
+	                            const std::map<std::string, std::vector<std::pair<std::string, json>>> &feature_objects,
+	                            const std::vector<std::string> &feature_order,
+	                            const std::optional<json> &appearance_header,
+	                            const std::map<std::string, json> &appearance_by_feature,
+	                            const std::function<void(const std::string &)> &line);
 
 #ifdef CITYJSON_HAS_FCB
 	/**

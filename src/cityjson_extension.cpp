@@ -21,6 +21,9 @@
 #ifdef CITYJSON_HAS_FCB
 #include "cityjson/flatcitybuf_table_function.hpp"
 #endif
+#ifdef CITYJSON_HAS_CITYGML
+#include "cityjson/citygml_functions.hpp"
+#endif
 #include "duckdb.hpp"
 #include "duckdb/common/exception.hpp"
 
@@ -93,6 +96,12 @@ static void LoadInternal(ExtensionLoader &loader) {
 	cityjson::RegisterFlatCityBufTableFunction(loader);
 	cityjson::RegisterFlatCityBufMetadataTableFunction(loader);
 	cityjson::RegisterFlatCityBufCopyFunction(loader);
+#endif
+
+#ifdef CITYJSON_HAS_CITYGML
+	// Register CityGML functions
+	cityjson::RegisterCityGMLFunctions(loader);
+	cityjson::RegisterCityGMLCopyFunction(loader);
 #endif
 }
 

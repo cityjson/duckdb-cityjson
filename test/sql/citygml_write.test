@@ -1,0 +1,201 @@
+# name: test/sql/citygml_write.test
+# description: COPY ... (FORMAT citygml) writes CityGML 2.0 and 3.0 that reads back as the rows written
+# group: [sql]
+
+#
+# The rows compared against are those of the source document, never those of a
+# file this test wrote: a document goes out through the writer and must come
+# back as what test/sql/citygml_read.test pins against the citygml crates.
+#
+
+require cityjson
+
+# CityGML 2.0 is the default version
+statement ok
+COPY (SELECT * FROM read_citygml('test/data/citygml/v2/railway_trees_fragment.gml'))
+TO '{TEST_DIR}/railway_v2.gml' (FORMAT citygml);
+
+query I
+SELECT cityjson_citygml_version(content) FROM read_text('{TEST_DIR}/railway_v2.gml');
+----
+2.0
+
+query I
+SELECT count(*) FROM (
+  SELECT * FROM read_citygml('{TEST_DIR}/railway_v2.gml')
+  EXCEPT ALL
+  SELECT * FROM read_citygml('test/data/citygml/v2/railway_trees_fragment.gml'));
+----
+0
+
+query I
+SELECT count(*) FROM (
+  SELECT * FROM read_citygml('test/data/citygml/v2/railway_trees_fragment.gml')
+  EXCEPT ALL
+  SELECT * FROM read_citygml('{TEST_DIR}/railway_v2.gml'));
+----
+0
+
+# CityGML 2.0 in, CityGML 3.0 out
+statement ok
+COPY (SELECT * FROM read_citygml('test/data/citygml/v2/railway_trees_fragment.gml'))
+TO '{TEST_DIR}/railway_v3.gml' (FORMAT citygml, VERSION '3.0');
+
+query I
+SELECT cityjson_citygml_version(content) FROM read_text('{TEST_DIR}/railway_v3.gml');
+----
+3.0
+
+query I
+SELECT count(*) FROM (
+  SELECT * FROM read_citygml('{TEST_DIR}/railway_v3.gml')
+  EXCEPT ALL
+  SELECT * FROM read_citygml('test/data/citygml/v3/railway_trees_fragment.gml'));
+----
+0
+
+query I
+SELECT count(*) FROM (
+  SELECT * FROM read_citygml('test/data/citygml/v3/railway_trees_fragment.gml')
+  EXCEPT ALL
+  SELECT * FROM read_citygml('{TEST_DIR}/railway_v3.gml'));
+----
+0
+
+# Semantic surfaces, CityGML 3.0 to 3.0
+statement ok
+COPY (SELECT * FROM read_citygml('test/data/citygml/v3/b1_lod2_cs_w_sem.gml'))
+TO '{TEST_DIR}/b1_v3.gml' (FORMAT citygml, VERSION '3.0');
+
+query I
+SELECT count(*) FROM (
+  SELECT * FROM read_citygml('{TEST_DIR}/b1_v3.gml')
+  EXCEPT ALL
+  SELECT * FROM read_citygml('test/data/citygml/v3/b1_lod2_cs_w_sem.gml'));
+----
+0
+
+# The appearance of the source goes with its rows
+statement ok
+COPY (SELECT * FROM read_citygml('test/data/citygml/v2/building_citymodel_appearance.gml'))
+TO '{TEST_DIR}/appearance_v2.gml' (FORMAT citygml);
+
+query I
+SELECT count(*) FROM (
+  SELECT * FROM read_citygml('{TEST_DIR}/appearance_v2.gml')
+  EXCEPT ALL
+  SELECT * FROM read_citygml('test/data/citygml/v2/building_citymodel_appearance.gml'));
+----
+0
+
+query II
+SELECT content LIKE '%X3DMaterial%', content LIKE '%textures/wall.jpg%'
+FROM read_text('{TEST_DIR}/appearance_v2.gml');
+----
+true	true
+
+# CityJSONSeq in, CityGML out
+statement ok
+COPY (SELECT * FROM read_cityjsonseq('test/data/citygml/v2/b1_lod2_cs_w_sem.city.jsonl'))
+TO '{TEST_DIR}/from_seq.gml' (FORMAT citygml);
+
+query I
+SELECT count(*) FROM (
+  SELECT * FROM read_citygml('{TEST_DIR}/from_seq.gml')
+  EXCEPT ALL
+  SELECT * FROM read_citygml('test/data/citygml/v2/b1_lod2_cs_w_sem.gml'));
+----
+0
+
+# CityGML in, CityJSONSeq out
+statement ok
+COPY (SELECT * FROM read_citygml('test/data/citygml/v2/b1_lod2_cs_w_sem.gml'))
+TO '{TEST_DIR}/b1.city.jsonl' (FORMAT cityjsonseq);
+
+query I
+SELECT count(*) FROM (
+  SELECT * FROM read_cityjsonseq('{TEST_DIR}/b1.city.jsonl')
+  EXCEPT ALL
+  SELECT * FROM read_citygml('test/data/citygml/v2/b1_lod2_cs_w_sem.gml'));
+----
+0
+
+query I
+SELECT count(*) FROM read_cityjsonseq('{TEST_DIR}/b1.city.jsonl');
+----
+1
+
+# srs_name states the srsName of the document
+statement ok
+COPY (SELECT * FROM read_citygml('test/data/citygml/v2/b1_lod2_cs_w_sem.gml'))
+TO '{TEST_DIR}/srs.gml' (FORMAT citygml, SRS_NAME 'urn:ogc:def:crs:EPSG::7415');
+
+query I
+SELECT content LIKE '%srsName="urn:ogc:def:crs:EPSG::7415"%' FROM read_text('{TEST_DIR}/srs.gml');
+----
+true
+
+# An ADE (PLATEAU's uro): ade_schemas states where its schema is, which a reader
+# needs to type its values. The coordinates are degrees, and come back to the
+# last decimal. strict proves CityGML 2.0 held all of it.
+statement ok
+COPY (SELECT content FROM read_text('test/data/citygml/plateau/schemas/iur/uro/3.2/urbanObject.xsd'))
+TO '{TEST_DIR}/urbanObject.xsd' (FORMAT csv, HEADER false, QUOTE '', ESCAPE '', DELIMITER E'\x01');
+
+statement ok
+COPY (SELECT * FROM read_citygml('test/data/citygml/plateau/udx/bldg/53394519_bldg_6697_op_fragment.gml'))
+TO '{TEST_DIR}/plateau.gml' (FORMAT citygml, STRICT true,
+  ADE_SCHEMAS {'https://www.geospatial.jp/iur/uro/3.2': 'urbanObject.xsd'});
+
+query I
+SELECT content LIKE '%xmlns:uro="https://www.geospatial.jp/iur/uro/3.2"%' FROM read_text('{TEST_DIR}/plateau.gml');
+----
+true
+
+query I
+SELECT count(*) FROM (
+  SELECT * FROM read_citygml('{TEST_DIR}/plateau.gml')
+  EXCEPT ALL
+  SELECT * FROM read_citygml('test/data/citygml/plateau/udx/bldg/53394519_bldg_6697_op_fragment.gml'));
+----
+0
+
+query I
+SELECT count(*) FROM (
+  SELECT * FROM read_citygml('test/data/citygml/plateau/udx/bldg/53394519_bldg_6697_op_fragment.gml')
+  EXCEPT ALL
+  SELECT * FROM read_citygml('{TEST_DIR}/plateau.gml'));
+----
+0
+
+# What the CityGML version cannot hold as given: the document is written, and
+# with strict the COPY fails naming it
+statement ok
+COPY (SELECT *, true AS flag FROM read_citygml('test/data/citygml/v2/b1_lod2_cs_w_sem.gml'))
+TO '{TEST_DIR}/lossy.gml' (FORMAT citygml);
+
+statement error
+COPY (SELECT *, true AS flag FROM read_citygml('test/data/citygml/v2/b1_lod2_cs_w_sem.gml'))
+TO '{TEST_DIR}/lossy_strict.gml' (FORMAT citygml, STRICT true);
+----
+generic attributes whose value is a boolean
+
+# The refused document is not left behind
+query I
+SELECT count(*) FROM glob('{TEST_DIR}/lossy_strict.gml');
+----
+0
+
+# STRICT alone is STRICT true
+statement error
+COPY (SELECT *, true AS flag FROM read_citygml('test/data/citygml/v2/b1_lod2_cs_w_sem.gml'))
+TO '{TEST_DIR}/lossy_bare.gml' (FORMAT citygml, STRICT);
+----
+(strict)
+
+# A version that is not CityGML's is refused at bind
+statement error
+COPY (SELECT * FROM read_citygml('test/data/citygml/v2/b1_lod2_cs_w_sem.gml'))
+TO '{TEST_DIR}/bad.gml' (FORMAT citygml, VERSION '1.0');
+----
+version must be '2.0' or '3.0'

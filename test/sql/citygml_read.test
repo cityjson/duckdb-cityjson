@@ -1,0 +1,163 @@
+# name: test/sql/citygml_read.test
+# description: read_citygml reads CityGML 2.0 and 3.0 as the citygml crates read them
+# group: [sql]
+
+#
+# Each <name>.gml under test/data/citygml has a <name>.city.jsonl beside it: the
+# CityJSONSeq the citygml crates read that document as, written by
+# rust/citygml-ffi/examples/expected.rs, in which neither the C interface nor
+# this extension takes part. read_citygml must give the rows read_cityjsonseq
+# gives for that file.
+#
+
+require cityjson
+
+# CityGML 2.0: a building with semantic surfaces
+query I
+SELECT count(*) FROM read_citygml('test/data/citygml/v2/b1_lod2_cs_w_sem.gml');
+----
+1
+
+query I
+SELECT count(*) FROM (
+  SELECT * FROM read_citygml('test/data/citygml/v2/b1_lod2_cs_w_sem.gml')
+  EXCEPT ALL
+  SELECT * FROM read_cityjsonseq('test/data/citygml/v2/b1_lod2_cs_w_sem.city.jsonl'));
+----
+0
+
+query I
+SELECT count(*) FROM (
+  SELECT * FROM read_cityjsonseq('test/data/citygml/v2/b1_lod2_cs_w_sem.city.jsonl')
+  EXCEPT ALL
+  SELECT * FROM read_citygml('test/data/citygml/v2/b1_lod2_cs_w_sem.gml'));
+----
+0
+
+# CityGML 2.0: appearance at the CityModel level
+query I
+SELECT count(*) FROM (
+  SELECT * FROM read_citygml('test/data/citygml/v2/building_citymodel_appearance.gml')
+  EXCEPT ALL
+  SELECT * FROM read_cityjsonseq('test/data/citygml/v2/building_citymodel_appearance.city.jsonl'));
+----
+0
+
+query I
+SELECT count(*) FROM (
+  SELECT * FROM read_cityjsonseq('test/data/citygml/v2/building_citymodel_appearance.city.jsonl')
+  EXCEPT ALL
+  SELECT * FROM read_citygml('test/data/citygml/v2/building_citymodel_appearance.gml'));
+----
+0
+
+# CityGML 2.0: several modules, implicit geometry
+query II
+SELECT count(*), count(DISTINCT object_type) > 1
+FROM read_citygml('test/data/citygml/v2/railway_trees_fragment.gml');
+----
+16	true
+
+query I
+SELECT count(*) FROM (
+  SELECT * FROM read_citygml('test/data/citygml/v2/railway_trees_fragment.gml')
+  EXCEPT ALL
+  SELECT * FROM read_cityjsonseq('test/data/citygml/v2/railway_trees_fragment.city.jsonl'));
+----
+0
+
+query I
+SELECT count(*) FROM (
+  SELECT * FROM read_cityjsonseq('test/data/citygml/v2/railway_trees_fragment.city.jsonl')
+  EXCEPT ALL
+  SELECT * FROM read_citygml('test/data/citygml/v2/railway_trees_fragment.gml'));
+----
+0
+
+# CityGML 3.0
+query I
+SELECT count(*) FROM (
+  SELECT * FROM read_citygml('test/data/citygml/v3/b1_lod2_cs_w_sem.gml')
+  EXCEPT ALL
+  SELECT * FROM read_cityjsonseq('test/data/citygml/v3/b1_lod2_cs_w_sem.city.jsonl'));
+----
+0
+
+query I
+SELECT count(*) FROM (
+  SELECT * FROM read_cityjsonseq('test/data/citygml/v3/b1_lod2_cs_w_sem.city.jsonl')
+  EXCEPT ALL
+  SELECT * FROM read_citygml('test/data/citygml/v3/b1_lod2_cs_w_sem.gml'));
+----
+0
+
+query I
+SELECT count(*) FROM (
+  SELECT * FROM read_citygml('test/data/citygml/v3/railway_trees_fragment.gml')
+  EXCEPT ALL
+  SELECT * FROM read_cityjsonseq('test/data/citygml/v3/railway_trees_fragment.city.jsonl'));
+----
+0
+
+query I
+SELECT count(*) FROM (
+  SELECT * FROM read_cityjsonseq('test/data/citygml/v3/railway_trees_fragment.city.jsonl')
+  EXCEPT ALL
+  SELECT * FROM read_citygml('test/data/citygml/v3/railway_trees_fragment.gml'));
+----
+0
+
+# An ADE (PLATEAU's uro): its schema is found beside the document, through
+# DuckDB's file system
+query I
+SELECT count(*) FROM (
+  SELECT * FROM read_citygml('test/data/citygml/plateau/udx/bldg/53394519_bldg_6697_op_fragment.gml')
+  EXCEPT ALL
+  SELECT * FROM read_cityjsonseq('test/data/citygml/plateau/udx/bldg/53394519_bldg_6697_op_fragment.city.jsonl'));
+----
+0
+
+query I
+SELECT count(*) FROM (
+  SELECT * FROM read_cityjsonseq('test/data/citygml/plateau/udx/bldg/53394519_bldg_6697_op_fragment.city.jsonl')
+  EXCEPT ALL
+  SELECT * FROM read_citygml('test/data/citygml/plateau/udx/bldg/53394519_bldg_6697_op_fragment.gml'));
+----
+0
+
+# The same parameters as the other readers
+query I
+SELECT count(*) FROM (
+  SELECT * FROM read_citygml('test/data/citygml/v2/b1_lod2_cs_w_sem.gml', lod := '2')
+  EXCEPT ALL
+  SELECT * FROM read_cityjsonseq('test/data/citygml/v2/b1_lod2_cs_w_sem.city.jsonl', lod := '2'));
+----
+0
+
+# read_cityjson detects CityGML, as it detects the other formats
+query I
+SELECT count(*) FROM (
+  SELECT * FROM read_cityjson('test/data/citygml/v3/b1_lod2_cs_w_sem.gml')
+  EXCEPT ALL
+  SELECT * FROM read_cityjsonseq('test/data/citygml/v3/b1_lod2_cs_w_sem.city.jsonl'));
+----
+0
+
+# The metadata of the document
+query II
+SELECT m.version, s.version
+FROM cityjson_metadata('test/data/citygml/v2/railway_trees_fragment.gml') m,
+     cityjson_metadata('test/data/citygml/v2/railway_trees_fragment.city.jsonl') s;
+----
+2.0	2.0
+
+# What is not CityGML is refused
+statement error
+SELECT * FROM read_citygml('test/data/minimal.city.json');
+----
+is not a CityGML document
+
+statement error
+SELECT * FROM read_citygml('test/data/citygml/does_not_exist.gml');
+----
+Failed to open CityGML file

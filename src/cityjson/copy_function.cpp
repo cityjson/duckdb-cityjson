@@ -1,4 +1,8 @@
 #include "cityjson/copy_function.hpp"
+#ifdef CITYJSON_HAS_CITYGML
+#include "cityjson/citygml_reader.hpp"
+#include "cityjson/citygml_writer.hpp"
+#endif
 #include "cityjson/appearance_cell.hpp"
 #include "cityjson/appearance_source.hpp"
 #include "cityjson/cityjson_writer.hpp"
@@ -110,6 +114,11 @@ unique_ptr<FunctionData> CityJSONCopyBindData::Copy() const {
 	auto result = make_uniq<CityJSONCopyBindData>();
 	result->file_path = file_path;
 	result->format = format;
+	result->citygml_version = citygml_version;
+	result->citygml_srs_name = citygml_srs_name;
+	result->citygml_ade_xmlns = citygml_ade_xmlns;
+	result->citygml_ade_schemas = citygml_ade_schemas;
+	result->citygml_strict = citygml_strict;
 	result->mesh_lod = mesh_lod;
 	result->mesh_origin = mesh_origin;
 	result->obj_triangulate = obj_triangulate;
@@ -528,7 +537,20 @@ static void LoadSourceAppearance(ClientContext &context, const CopySourceRef &so
 		return;
 	}
 
-	auto content = json_utils::ReadFileContent(context, source_ref.path);
+	std::string content;
+	auto source_kind = source_ref.kind;
+#ifdef CITYJSON_HAS_CITYGML
+	if (auto *citygml = dynamic_cast<CityGMLReader *>(&reader)) {
+		// A CityGML source has no JSON on disk: take the CityJSONSeq text the
+		// reader produces, whose header and features carry the appearance.
+		content = citygml->ReadCityJSONSeqText();
+		source_kind = ReaderKind::CityJSONSeq;
+	} else {
+		content = json_utils::ReadFileContent(context, source_ref.path);
+	}
+#else
+	content = json_utils::ReadFileContent(context, source_ref.path);
+#endif
 
 	auto take_appearance = [](const json &doc) -> std::optional<json> {
 		auto it = doc.find("appearance");
@@ -540,7 +562,7 @@ static void LoadSourceAppearance(ClientContext &context, const CopySourceRef &so
 		return std::optional<json>(std::in_place, *it);
 	};
 
-	if (source_ref.kind != ReaderKind::CityJSONSeq) {
+	if (source_kind != ReaderKind::CityJSONSeq) {
 		// Whole-document CityJSON: one block, and no per-feature blocks exist.
 		auto doc = json_utils::ParseJson(content);
 		bind_data.source_appearance_header = take_appearance(doc);
@@ -584,6 +606,34 @@ static void LoadSourceAppearance(ClientContext &context, const CopySourceRef &so
 	}
 }
 
+// An option of text by text, given as a STRUCT ({'key': 'value'}) or a MAP.
+static std::map<std::string, std::string> TextPairsOption(const Value &value, const std::string &option) {
+	std::map<std::string, std::string> pairs;
+	const auto &type = value.type();
+	if (value.IsNull()) {
+		return pairs;
+	}
+	if (type.id() == LogicalTypeId::STRUCT) {
+		const auto &children = StructValue::GetChildren(value);
+		for (idx_t i = 0; i < children.size(); i++) {
+			if (!children[i].IsNull()) {
+				pairs[StructType::GetChildName(type, i).GetIdentifierName()] = children[i].ToString();
+			}
+		}
+		return pairs;
+	}
+	if (type.id() == LogicalTypeId::MAP) {
+		for (const auto &entry : MapValue::GetChildren(value)) {
+			const auto &key_value = StructValue::GetChildren(entry);
+			if (!key_value[1].IsNull()) {
+				pairs[key_value[0].ToString()] = key_value[1].ToString();
+			}
+		}
+		return pairs;
+	}
+	throw BinderException("COPY TO citygml: %s must be a STRUCT or a MAP of text, got %s", option, type.ToString());
+}
+
 unique_ptr<FunctionData> CityJSONCopyToBind(ClientContext &context, CopyFunctionBindInput &input,
                                             const vector<Identifier> &column_names,
                                             const vector<LogicalType> &sql_types) {
@@ -598,6 +648,7 @@ unique_ptr<FunctionData> CityJSONCopyToBind(ClientContext &context, CopyFunction
 	                    : fmt == "obj"         ? CopyFormat::Obj
 	                    : fmt == "gltf"        ? CopyFormat::Gltf
 	                    : fmt == "glb"         ? CopyFormat::Glb
+	                    : fmt == "citygml"     ? CopyFormat::CityGML
 	                                           : CopyFormat::CityJSON;
 
 	// Explicit metadata wins over anything inherited from the source, so record
@@ -610,12 +661,35 @@ unique_ptr<FunctionData> CityJSONCopyToBind(ClientContext &context, CopyFunction
 	for (auto &option : input.info.options) {
 		auto loption = StringUtil::Lower(option.first.GetIdentifierName());
 		if (option.second.empty()) {
+			// A flag named without a value is set.
+			if (loption == "strict" && bind_data->format == CopyFormat::CityGML) {
+				bind_data->citygml_strict = true;
+			}
 			continue;
 		}
 
 		auto &val = option.second[0];
 
-		if (loption == "version") {
+		if (loption == "version" && bind_data->format == CopyFormat::CityGML) {
+			// The CityGML version of the document; the CityJSON version of what
+			// reaches the library is not the user's to choose.
+			auto text = val.ToString();
+			if (text == "2.0" || text == "2") {
+				bind_data->citygml_version = 2;
+			} else if (text == "3.0" || text == "3") {
+				bind_data->citygml_version = 3;
+			} else {
+				throw BinderException("COPY TO citygml: version must be '2.0' or '3.0', got '" + text + "'");
+			}
+		} else if (loption == "srs_name" && bind_data->format == CopyFormat::CityGML) {
+			bind_data->citygml_srs_name = val.ToString();
+		} else if (loption == "ade_xmlns" && bind_data->format == CopyFormat::CityGML) {
+			bind_data->citygml_ade_xmlns = TextPairsOption(val, "ade_xmlns");
+		} else if (loption == "ade_schemas" && bind_data->format == CopyFormat::CityGML) {
+			bind_data->citygml_ade_schemas = TextPairsOption(val, "ade_schemas");
+		} else if (loption == "strict" && bind_data->format == CopyFormat::CityGML) {
+			bind_data->citygml_strict = BooleanValue::Get(val.DefaultCastAs(LogicalType::BOOLEAN));
+		} else if (loption == "version") {
 			bind_data->version = val.ToString();
 		} else if (loption == "crs") {
 			bind_data->crs = ReferenceSystemFromCrs(val.ToString(), "COPY TO " + input.info.format);
@@ -895,7 +969,11 @@ unique_ptr<FunctionData> CityJSONCopyToBind(ClientContext &context, CopyFunction
 	// eastings ~85 000 m). A 0.001 scale with zero translate is the CityJSON default and
 	// keeps round-trips lossless. Users can still request coarser/finer quantisation, or
 	// carry the source transform, via the transform_* options / metadata_query.
-	if (!bind_data->transform.has_value()) {
+	//
+	// CityGML states coordinates as numbers, so its writer has no transform of the
+	// user's to honour by default: left unset, it takes the step the coordinates
+	// themselves are stated at (WriteCityGML), which keeps degrees as exact as metres.
+	if (!bind_data->transform.has_value() && bind_data->format != CopyFormat::CityGML) {
 		bind_data->transform = Transform({0.001, 0.001, 0.001}, {0.0, 0.0, 0.0});
 		bind_data->transform_is_default = true;
 	}
@@ -2183,8 +2261,9 @@ void CityJSONCopyToSink(ExecutionContext &context, FunctionData &bind_data_p, Gl
 
 		// The CityJSON family only: FlatCityBuf and the mesh formats carry neither an
 		// address nor a GeometryInstance.
-		const bool cityjson_family =
-		    bind_data.format == CopyFormat::CityJSON || bind_data.format == CopyFormat::CityJSONSeq;
+		const bool cityjson_family = bind_data.format == CopyFormat::CityJSON ||
+		                             bind_data.format == CopyFormat::CityJSONSeq ||
+		                             bind_data.format == CopyFormat::CityGML;
 		if (cityjson_family && bind_data.implicit_geometry_col != DConstants::INVALID_INDEX) {
 			auto cell = input.data[bind_data.implicit_geometry_col].GetValue(row);
 			if (!cell.IsNull()) {
@@ -2301,7 +2380,8 @@ void CityJSONCopyToSink(ExecutionContext &context, FunctionData &bind_data_p, Gl
 								    "object %s: address location is a WKB %s, not the MultiPointZ the spec requires",
 								    city_obj_id, decoded.cityjson_type);
 							}
-							address["location"] = {{"type", "MultiPoint"}, {"boundaries", decoded.boundaries}};
+							address["location"] = {
+							    {"type", "MultiPoint"}, {"lod", "1"}, {"boundaries", decoded.boundaries}};
 							continue;
 						}
 						for (const auto &name : AddressMemberNames()) {
@@ -2575,6 +2655,35 @@ void CityJSONCopyToFinalize(ClientContext &context, FunctionData &bind_data_p, G
 	case CopyFormat::FlatCityBuf:
 		throw InternalException("flatcitybuf COPY format bound without FCB support");
 #endif
+#ifdef CITYJSON_HAS_CITYGML
+	case CopyFormat::CityGML: {
+		CityGMLWriteOptions options;
+		options.version = bind_data.citygml_version;
+		options.srs_name = bind_data.citygml_srs_name;
+		options.ade_xmlns = bind_data.citygml_ade_xmlns;
+		options.ade_schemas = bind_data.citygml_ade_schemas;
+		auto report = WriteCityGML(fs, output_path, options, write_meta, gstate.feature_objects, gstate.feature_order,
+		                           appearance_header, appearance_by_feature);
+		// What the chosen CityGML version has no place for is said out loud: a
+		// warning, or with strict the failure of the COPY.
+		auto losses = report.find("losses");
+		if (losses != report.end() && !losses->empty()) {
+			const auto message =
+			    "COPY TO citygml: CityGML " + std::to_string(bind_data.citygml_version) +
+			    ".0 cannot hold everything in the input. Not written as given, by kind and count: " + losses->dump();
+			if (bind_data.citygml_strict) {
+				// The refused document does not stay at the target.
+				fs.TryRemoveFile(output_path);
+				throw InvalidInputException(message + " (strict)");
+			}
+			DUCKDB_LOG_WARNING(context, message);
+		}
+		break;
+	}
+#else
+	case CopyFormat::CityGML:
+		throw InternalException("citygml COPY format bound without CityGML support");
+#endif
 	case CopyFormat::Obj:
 		FinalizeObj(context, bind_data, gstate);
 		break;
@@ -2616,6 +2725,20 @@ void RegisterCityJSONSeqCopyFunction(ExtensionLoader &loader) {
 	function.copy_to_finalize = CityJSONCopyToFinalize;
 	loader.RegisterFunction(function);
 }
+
+#ifdef CITYJSON_HAS_CITYGML
+void RegisterCityGMLCopyFunction(ExtensionLoader &loader) {
+	CopyFunction function("citygml");
+	function.extension = "gml";
+	function.copy_to_bind = CityJSONCopyToBind;
+	function.copy_to_initialize_global = CityJSONCopyToInitGlobal;
+	function.copy_to_initialize_local = CityJSONCopyToInitLocal;
+	function.copy_to_sink = CityJSONCopyToSink;
+	function.copy_to_combine = CityJSONCopyToCombine;
+	function.copy_to_finalize = CityJSONCopyToFinalize;
+	loader.RegisterFunction(function);
+}
+#endif
 
 #ifdef CITYJSON_HAS_FCB
 void RegisterFlatCityBufCopyFunction(ExtensionLoader &loader) {

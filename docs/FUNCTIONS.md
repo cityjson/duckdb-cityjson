@@ -42,6 +42,7 @@ LOAD cityjson;
 ## Contents
 
 - [Reading](#reading) — `read_cityjson`, `read_cityjsonseq`, `read_flatcitybuf`
+- [CityGML](#citygml) — `read_citygml`, `COPY … TO (FORMAT citygml)`, `insert_citygml`, `cityjson_citygml_version`
 - [Metadata](#metadata) — `cityjson_metadata`, `cityjsonseq_metadata`, `flatcitybuf_metadata`
 - [Writing](#writing) — `COPY … TO`
 - [CityParquet footers](#cityparquet-footers) — `cityjson_geoparquet_geo`
@@ -399,7 +400,7 @@ reserved columns are never declared as an attribute column:
   is not a JSON object, or a member that duplicates an attribute column, is an
   error;
 - `address` becomes the CityObject's `address` member, each field under the
-  member name it is read from and `location` a `MultiPoint` into the written
+  member name it is read from and `location` a `MultiPoint` of `lod` `"1"` into the written
   vertex pool (CityJSON and CityJSONSeq; FlatCityBuf and the mesh formats carry
   no address);
 - `implicit_geometry` becomes a `GeometryInstance` in the CityObject's
@@ -460,6 +461,153 @@ SELECT geometry_properties_lod2_2.type, geometry_properties_lod2_2.shells
 FROM read_cityjsonseq('roundtrip.city.jsonl') WHERE geometry_lod2_2 IS NOT NULL ORDER BY id LIMIT 1;
 -- Solid | [[942]]
 ```
+
+---
+
+## CityGML
+
+CityGML 2.0 and 3.0, read into the same columns as CityJSON and written back
+from them. The parsing and the serialising are the
+[`citygml`](https://crates.io/crates/citygml-rs) Rust crates', linked into the
+extension; a build made without Rust (`-DCITYJSON_ENABLE_CITYGML=OFF`) and the
+`wasm_threads` build have none of the functions below.
+
+The examples read the documents under `test/data/citygml/`.
+
+### `read_citygml(path, …)`
+
+One row per city object, with the columns and the named parameters
+(`lod`, `sample_lines`, `appearance`) of
+[`read_cityjson`](#read_cityjsonpath---read_cityjsonseqpath-). The version is
+detected from the document.
+
+```sql
+SELECT object_type, COUNT(*) FROM read_citygml('test/data/citygml/v2/railway_trees_fragment.gml')
+GROUP BY ALL ORDER BY ALL;
+-- CityObjectGroup          |  1
+-- SolitaryVegetationObject | 15
+```
+
+`read_cityjson` detects CityGML as it detects the other formats, by the `.gml`
+or `.xml` extension or by content, and so do `cityjson_metadata`,
+`cityjson_materials`, `cityjson_textures` and `cityjson_implicit_geometries`.
+`read_citygml` refuses anything that is not CityGML.
+
+An Application Domain Extension is read by its schema: the reader follows the
+document's `xsi:schemaLocation` for a namespace that is not CityGML's, relative
+to the document, through DuckDB's file system. The schema types the ADE's
+values and places its properties; where it cannot be opened, the ADE's content
+is still read, as text. PLATEAU's `uro` properties come out as CityJSON
+Extension attributes:
+
+```sql
+SELECT id, "+buildingIDAttribute"
+FROM read_citygml('test/data/citygml/plateau/udx/bldg/53394519_bldg_6697_op_fragment.gml') LIMIT 1;
+-- bldg_6d43fd47-c369-428d-b3ad-102bea3f2e14 | {"BuildingIDAttribute":{"buildingID":"13101-bldg-4856","city":"13101","prefecture":"13"}}
+```
+
+A document is read in two passes: one for what objects refer to wherever it
+stands in the file (CityModel-level appearance, implicit geometries, groups
+that name their members by reference), one that streams the features. Memory
+holds the first pass's result and one feature at a time.
+
+### `cityjson_citygml_version(content)`
+
+The CityGML version of a document given as text: `'2.0'`, `'3.0'`, or NULL for
+anything else.
+
+```sql
+SELECT cityjson_citygml_version(content)
+FROM read_text('test/data/citygml/v3/b1_lod2_cs_w_sem.gml');
+-- 3.0
+```
+
+### `COPY … TO 'x.gml' (FORMAT citygml)`
+
+Writes the [required columns](#required-columns) as one CityGML document, 2.0
+unless `VERSION '3.0'` is given. The version read and the version written are
+independent:
+
+```sql
+COPY (SELECT * FROM read_citygml('test/data/citygml/v2/railway_trees_fragment.gml'))
+TO 'railway_v3.gml' (FORMAT citygml, VERSION '3.0');
+
+SELECT cityjson_citygml_version(content) FROM read_text('railway_v3.gml');
+-- 3.0
+```
+
+| Option | Type | Description |
+| ------ | ---- | ----------- |
+| `version` | VARCHAR | `'2.0'` (default) or `'3.0'`: the CityGML version of the document |
+| `srs_name` | VARCHAR | The `srsName` of the document's envelope, instead of the one derived from the CRS |
+| `ade_schemas` | STRUCT or MAP | Where the schema of an ADE is, by its namespace: `{'https://www.geospatial.jp/iur/uro/3.2': '../../schemas/iur/uro/3.2/urbanObject.xsd'}`. Written as the document's `xsi:schemaLocation` for that namespace |
+| `ade_xmlns` | STRUCT or MAP | The namespace of an ADE, by the prefix its names carry, where the rows' Extension declarations do not state it |
+| `strict` | BOOLEAN | Fail when the CityGML version cannot hold something as given and leave no document (default `false`: write, and warn) |
+| `crs`, `metadata_from`, `metadata_query`, `materials_query`, `textures_query`, `implicit_geometries_query`, `transform_scale`, `transform_translate` | | As for the [other formats](#options) |
+
+Source discovery, appearance and geometry templates work as they do for
+CityJSONSeq: a `COPY (SELECT … FROM read_citygml('a.gml'))` carries the source's
+CRS, materials, textures and templates across.
+
+**Coordinates.** CityGML states coordinates as numbers, where CityJSON
+quantises them against a transform. With no `transform_scale`, the writer takes
+the step the coordinates themselves are stated at: per axis the coarsest power
+of ten, down to 1e-9, that every coordinate is a multiple of. Metres stated to
+the millimetre and degrees stated to nine decimals both come back as written.
+
+**What a version cannot hold.** CityGML 2.0 and 3.0 do not hold the same things
+(2.0 has no boolean generic attribute, for one). What is not written as given
+is counted by kind and reported as a warning, or with `strict` as the error
+that fails the `COPY`:
+
+```sql
+COPY (SELECT *, true AS flag FROM read_citygml('test/data/citygml/v2/b1_lod2_cs_w_sem.gml'))
+TO 'flag.gml' (FORMAT citygml, STRICT true);
+-- Invalid Input Error: COPY TO citygml: CityGML 2.0 cannot hold everything in the input. Not written as
+-- given, by kind and count: {"generic attributes whose value is a boolean (written as text)":1} (strict)
+```
+
+### `PRAGMA insert_citygml(schema, path, …)`
+
+[`insert_cityjson`](#adding-a-cityjson-file) for a CityGML document: each
+object goes to the table of its CityGML module, and the document's materials,
+textures and templates to the sidecars.
+
+```sql
+CREATE SCHEMA city;
+CREATE TABLE city.building AS
+  SELECT * FROM read_citygml('test/data/citygml/v2/b1_lod2_cs_w_sem.gml', appearance := 'sidecar') LIMIT 0;
+PRAGMA cityparquet_init('city');
+PRAGMA insert_citygml('city', 'test/data/citygml/v2/b1_lod2_cs_w_sem.gml');
+PRAGMA insert_citygml('city', 'test/data/citygml/v2/railway_trees_fragment.gml', create_tables = true);
+
+SELECT table_name, estimated_size FROM duckdb_tables()
+WHERE schema_name = 'city' AND table_name <> '__cityparquet' ORDER BY table_name;
+-- building            |  1
+-- generics            |  1
+-- implicit_geometries |  3
+-- materials           |  2
+-- textures            |  2
+-- vegetation          | 15
+```
+
+A package table goes back out as CityGML like any other relation, with the
+sidecars handed over as for CityJSON:
+
+```sql
+COPY (SELECT * FROM city.vegetation UNION ALL BY NAME SELECT * FROM city.generics)
+TO 'trees.gml' (FORMAT citygml,
+    materials_query 'SELECT * FROM city.materials', textures_query 'SELECT * FROM city.textures',
+    implicit_geometries_query 'SELECT * FROM city.implicit_geometries');
+
+SELECT COUNT(*) FROM read_citygml('trees.gml');
+-- 16
+```
+
+A template's id is its position among a document's templates, and the CityGML
+reader numbers them in the order the objects use them, so
+`implicit_geometry.id` of an object read back need not be the id it was
+written with; the template it names is the same.
 
 ---
 
